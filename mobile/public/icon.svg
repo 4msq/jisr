@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="circleBg" cx="38%" cy="28%" r="76%">
+      <stop offset="0%" stop-color="#313749" />
+      <stop offset="52%" stop-color="#222735" />
+      <stop offset="100%" stop-color="#151924" />
+    </radialGradient>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8DF0FF" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#47D7F5" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#47D7F5" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ringStroke" x1="110" y1="90" x2="402" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D8FBFF" />
+      <stop offset="50%" stop-color="#9FEAF9" />
+      <stop offset="100%" stop-color="#76DFF6" />
+    </linearGradient>
+    <linearGradient id="rimStroke" x1="120" y1="30" x2="392" y2="482" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="42%" stop-color="#9FEAF9" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35" />
+    </linearGradient>
+    <filter id="atomGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="nodeGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Crisp dark slate circular badge -->
+  <circle cx="256" cy="256" r="242" fill="url(#circleBg)" stroke="url(#rimStroke)" stroke-width="5" />
+  <circle cx="256" cy="256" r="190" fill="url(#coreGlow)" />
+
+  <!-- Glowing 3-ring atom orbit -->
+  <g filter="url(#atomGlow)" stroke="url(#ringStroke)" stroke-width="18" stroke-linecap="round">
+    <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(90 256 256)" />
+    <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(30 256 256)" />
+    <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(150 256 256)" />
+  </g>
+
+  <!-- Bright orbital nodes + center nucleus -->
+  <g filter="url(#nodeGlow)">
+    <circle cx="256" cy="256" r="25" fill="#B6F4FF" />
+    <circle cx="256" cy="256" r="14" fill="#EFFDFF" />
+
+    <!-- Top (12 o'clock) -->
+    <circle cx="256" cy="110" r="25" fill="#A6F0FF" />
+    <circle cx="256" cy="110" r="14" fill="#F2FEFF" />
+
+    <!-- Bottom-right (4 o'clock) -->
+    <circle cx="382.4" cy="329" r="25" fill="#A6F0FF" />
+    <circle cx="382.4" cy="329" r="14" fill="#F2FEFF" />
+
+    <!-- Bottom-left (8 o'clock) -->
+    <circle cx="129.6" cy="329" r="25" fill="#A6F0FF" />
+    <circle cx="129.6" cy="329" r="14" fill="#F2FEFF" />
+  </g>
+</svg>

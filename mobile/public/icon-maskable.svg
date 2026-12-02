@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="maskBg" cx="38%" cy="28%" r="78%">
+      <stop offset="0%" stop-color="#313749" />
+      <stop offset="55%" stop-color="#212634" />
+      <stop offset="100%" stop-color="#141822" />
+    </radialGradient>
+    <radialGradient id="maskGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8DF0FF" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#47D7F5" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#47D7F5" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="maskStroke" x1="110" y1="90" x2="402" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D8FBFF" />
+      <stop offset="50%" stop-color="#9FEAF9" />
+      <stop offset="100%" stop-color="#76DFF6" />
+    </linearGradient>
+    <filter id="maskAtomGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="maskNodeGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed dark slate surface for iOS Home Screen squircle & Android maskable -->
+  <rect width="512" height="512" fill="url(#maskBg)" />
+  <circle cx="256" cy="256" r="200" fill="url(#maskGlow)" />
+
+  <g transform="translate(25.6 25.6) scale(0.9)">
+    <g filter="url(#maskAtomGlow)" stroke="url(#maskStroke)" stroke-width="19" stroke-linecap="round">
+      <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(90 256 256)" />
+      <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(30 256 256)" />
+      <ellipse cx="256" cy="256" rx="146" ry="64" transform="rotate(150 256 256)" />
+    </g>
+
+    <g filter="url(#maskNodeGlow)">
+      <circle cx="256" cy="256" r="25" fill="#B6F4FF" />
+      <circle cx="256" cy="256" r="14" fill="#EFFDFF" />
+
+      <circle cx="256" cy="110" r="25" fill="#A6F0FF" />
+      <circle cx="256" cy="110" r="14" fill="#F2FEFF" />
+
+      <circle cx="382.4" cy="329" r="25" fill="#A6F0FF" />
+      <circle cx="382.4" cy="329" r="14" fill="#F2FEFF" />
+
+      <circle cx="129.6" cy="329" r="25" fill="#A6F0FF" />
+      <circle cx="129.6" cy="329" r="14" fill="#F2FEFF" />
+    </g>
+  </g>
+</svg>

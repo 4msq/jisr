@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <title>جلسة نشطة</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #0f4c81;
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        block-size: 46px;
+        -webkit-app-region: drag;
+      }
+      button {
+        -webkit-app-region: no-drag;
+        background: #dc2626;
+        color: #fff;
+        border: none;
+        border-radius: 6px;
+        padding: 5px 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <span id="label">جلسة نشطة</span>
+    <button id="stopBtn" type="button">إيقاف</button>
+    <script type="module">
+      const params = new URLSearchParams(location.search);
+      const phone = params.get('phone') || 'جوال';
+      document.getElementById('label').textContent = `جلسة نشطة من ${phone}`;
+      document.getElementById('stopBtn').addEventListener('click', () => {
+        window.jisrDesktop?.stopActiveSession();
+      });
+    </script>
+  </body>
+</html>

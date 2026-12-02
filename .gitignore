@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+desktop/native/InputHelper/bin/
+desktop/native/InputHelper/obj/
+desktop/native/bin/
+desktop/release/
+e2e/test-results/
+e2e/playwright-report/
+tmp/
+tools/cloudflared.exe

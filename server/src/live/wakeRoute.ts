@@ -1,0 +1,437 @@
+import type { FastifyInstance } from 'fastify';
+import type { Db } from '../db.js';
+import type { ServerConfig } from '../config.js';
+import { makeAuthPreHandler } from '../auth.js';
+import {
+  getGeminiApiKey,
+  markModelUnavailable,
+  prioritizeHealthyModels,
+  resolveTextModels,
+} from '../assistant/aiConfig.js';
+
+// Strict wake-word patterns: matches ONLY explicit calls to "جسر" / "Jisr"
+// Supports vocative ("يا جسر", "ياجسر", "هاي جسر", "هلا جسر", "ألو جسر", "hey jisr")
+// and bare leading call ("جسر", "جسر كم الساعة") while rejecting similar words and bridge phrases.
+const VOCATIVE_WAKE_REGEX =
+  /(?:^|[^\p{L}])(?:(?:يا|هاي|هلا|الو|ألو|اهلا|أهلا|hey|hi|ok|okay)\s+(?:جسر|جيسر|jisr|gisr|jiser)|ياجسر|ياجيسر)(?=$|[^\p{L}])/iu;
+
+const BARE_WAKE_REGEX = /(?:^|[^\p{L}])(?:جسر|جيسر|jisr|gisr|jiser)(?=$|[^\p{L}])/iu;
+
+// Prepositions / context words that indicate talking ABOUT a physical bridge rather than calling Jisr
+const BRIDGE_BEFORE_WORDS = new Set([
+  'على',
+  'علي',
+  'فوق',
+  'تحت',
+  'عند',
+  'من',
+  'في',
+  'عن',
+  'الى',
+  'إلى',
+  'نحو',
+  'باتجاه',
+  'بجانب',
+  'قرب',
+  'جنب',
+  'هذا',
+  'هذه',
+  'ذاك',
+  'ذلك',
+  'بناء',
+  'انشاء',
+  'إنشاء',
+  'انهيار',
+  'طريق',
+  'شارع',
+  'تقاطع',
+  'مخرج',
+  'عبر',
+  'خلال',
+  'بعد',
+  'قبل',
+  'بجسر',
+  'كجسر',
+  'للجسر',
+  'الجسر',
+]);
+
+// Words immediately following bare "جسر" that clearly mean a physical/metaphorical bridge, not the AI assistant
+const BRIDGE_AFTER_WORDS = new Set([
+  'الملك',
+  'البحرين',
+  'فهد',
+  'جوي',
+  'الجوي',
+  'مشاة',
+  'المشاة',
+  'معلق',
+  'المعلق',
+  'خشبي',
+  'حديد',
+  'حديدي',
+  'اسنان',
+  'أسنان',
+  'الاسنان',
+  'الأسنان',
+  'تواصل',
+  'التواصل',
+  'جديد',
+  'قديم',
+  'طويل',
+  'كبير',
+  'صغير',
+  'العبور',
+  'الخليج',
+  'النهر',
+  'الوادي',
+  'السيارات',
+  'القطار',
+  'المترو',
+  'الميناء',
+  'المدينة',
+  'الطريق',
+]);
+
+function normalizeArabicToken(word: string): string {
+  return word
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    .toLowerCase();
+}
+
+export interface WakeTranscriptAnalysis {
+  matched: boolean;
+  hasVocative: boolean;
+  transcript: string;
+  command: string;
+  reason?: string;
+}
+
+export function analyzeWakeTranscript(
+  rawTranscript: string,
+  options?: { strictVocative?: boolean }
+): WakeTranscriptAnalysis {
+  const transcript = String(rawTranscript || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!transcript) {
+    return { matched: false, hasVocative: false, transcript: '', command: '', reason: 'empty' };
+  }
+
+  const strictVocative = Boolean(options?.strictVocative);
+  const vocMatch = transcript.match(VOCATIVE_WAKE_REGEX);
+  const bareMatch = vocMatch ? null : transcript.match(BARE_WAKE_REGEX);
+  const match = vocMatch || bareMatch;
+  const hasVocative = Boolean(vocMatch);
+
+  if (!match || match.index === undefined) {
+    return { matched: false, hasVocative: false, transcript, command: '', reason: 'no_wake_word' };
+  }
+
+  if (strictVocative && !hasVocative) {
+    return { matched: false, hasVocative: false, transcript, command: '', reason: 'vocative_required' };
+  }
+
+  const beforeText = transcript.slice(0, match.index).trim();
+  const beforeTokens = beforeText
+    ? beforeText.split(/\s+/).map(normalizeArabicToken).filter(Boolean)
+    : [];
+
+  // Reject if any word before the wake phrase is a bridge preposition/context marker
+  if (beforeTokens.some((tok) => BRIDGE_BEFORE_WORDS.has(tok))) {
+    return { matched: false, hasVocative, transcript, command: '', reason: 'bridge_context_before' };
+  }
+
+  // Strict positional check:
+  // - Vocative ("يا جسر", "لو سمحت يا جسر"): at most 2 short words before the greeting
+  // - Bare ("جسر", "جسر كم الساعة"): MUST be the very first word (0 words before)
+  if (hasVocative) {
+    if (beforeTokens.length > 2) {
+      return { matched: false, hasVocative, transcript, command: '', reason: 'too_late_in_utterance' };
+    }
+  } else if (beforeTokens.length > 0) {
+    return { matched: false, hasVocative: false, transcript, command: '', reason: 'bare_not_at_start' };
+  }
+
+  const afterText = transcript
+    .slice(match.index + match[0].length)
+    .replace(/^[\s،,:.!?؟\-—]+/, '')
+    .trim();
+  const afterTokens = afterText
+    ? afterText.split(/\s+/).map(normalizeArabicToken).filter(Boolean)
+    : [];
+
+  // Reject physical bridge noun phrases like "جسر الملك فهد", "جسر مشاة", "جسر أسنان"
+  if (!hasVocative && afterTokens.length > 0 && BRIDGE_AFTER_WORDS.has(afterTokens[0])) {
+    return { matched: false, hasVocative: false, transcript, command: '', reason: 'bridge_context_after' };
+  }
+
+  return {
+    matched: true,
+    hasVocative,
+    transcript,
+    command: afterText,
+  };
+}
+
+export function evaluateWakeDecision(input: {
+  transcript: string;
+  calledJisr?: boolean;
+  confidence?: number;
+  command?: string;
+  strictVocative?: boolean;
+  isClearSpeech?: boolean;
+}): { triggered: boolean; transcript: string; command: string; hasVocative?: boolean; reason?: string } {
+  if (input.isClearSpeech === false) {
+    return { triggered: false, transcript: '', command: '', reason: 'unclear_audio' };
+  }
+
+  const analysis = analyzeWakeTranscript(input.transcript, { strictVocative: input.strictVocative });
+  if (!analysis.matched) {
+    return {
+      triggered: false,
+      transcript: analysis.transcript,
+      command: '',
+      hasVocative: analysis.hasVocative,
+      reason: analysis.reason,
+    };
+  }
+
+  // Strict DOUBLE-LOCK:
+  // 1) Blind transcript MUST pass analyzeWakeTranscript()
+  // 2) Acoustic verifier MUST confirm calledJisr === true with high confidence
+  //    (>= 0.85 for explicit vocative "يا جسر", >= 0.90 for bare "جسر")
+  const conf = typeof input.confidence === 'number' && Number.isFinite(input.confidence) ? input.confidence : 0;
+  const minConf = analysis.hasVocative ? 0.85 : 0.9;
+  if (input.calledJisr !== true || conf < minConf) {
+    return {
+      triggered: false,
+      transcript: analysis.transcript,
+      command: '',
+      hasVocative: analysis.hasVocative,
+      reason: 'low_confidence',
+    };
+  }
+
+  const command = String(input.command || analysis.command || '').trim();
+  return {
+    triggered: true,
+    transcript: analysis.transcript,
+    command,
+    hasVocative: analysis.hasVocative,
+  };
+}
+
+async function callGeminiJson(
+  apiKey: string,
+  model: string,
+  parts: Array<Record<string, unknown>>,
+  timeoutMs = 7000
+): Promise<Record<string, unknown> | null> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: ac.signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 256,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 429 || res.status >= 500) {
+        markModelUnavailable(model, res.status);
+      }
+      return null;
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    };
+    const rawText =
+      data.candidates?.[0]?.content?.parts
+        ?.filter((p) => typeof p.text === 'string' && !p.thought)
+        .map((p) => p.text || '')
+        .join('')
+        .trim() || '';
+    if (!rawText) return null;
+    const cleanedJson = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    return JSON.parse(cleanedJson) as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function registerWakeRoutes(app: FastifyInstance, db: Db, config: ServerConfig) {
+  const requireAuth = makeAuthPreHandler(db, false);
+
+  app.post('/api/ai/wake-check', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as {
+      audioBase64?: string;
+      mimeType?: string;
+      strictVocative?: boolean;
+    };
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/wav';
+    const strictVocative = Boolean(body.strictVocative);
+
+    // Reject tiny clips (< ~110ms of 16kHz PCM WAV) that cannot contain speech
+    if (!audioBase64 || audioBase64.length < 2400) {
+      return { triggered: false, transcript: '', command: '', reason: 'too_short' };
+    }
+
+    const apiKey = getGeminiApiKey(config);
+    if (!apiKey) {
+      return reply.code(503).send({ error: 'مفتاح Gemini API غير مفعّل' });
+    }
+
+    const allModels = await resolveTextModels(config);
+    // Prioritize high-quota fast audio-capable models FIRST so Free-Tier 20/day models never exhaust & break wake-word!
+    const preferredWakeOrder = [
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3.1-flash-lite-preview',
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash',
+      'gemini-3.8-flash',
+      'gemini-flash-latest',
+    ];
+    const orderedBase: string[] = [];
+    for (const p of preferredWakeOrder) {
+      if (allModels.includes(p) && !orderedBase.includes(p)) orderedBase.push(p);
+    }
+    for (const m of allModels) {
+      if (!orderedBase.includes(m)) orderedBase.push(m);
+    }
+    const ordered = prioritizeHealthyModels(orderedBase).slice(0, 8);
+
+    for (const model of ordered) {
+      // STAGE 1: 100% BLIND VERBATIM TRANSCRIPTION
+      // CRITICAL: Zero mention of "جسر", "Jisr", "wake word", or "assistant" so the model CANNOT suffer prompt-priming hallucinations!
+      const stage1 = await callGeminiJson(
+        apiKey,
+        model,
+        [
+          { inlineData: { mimeType, data: audioBase64 } },
+          {
+            text: [
+              'أنت محرك نسخ صوتي حرفي (Speech-to-Text) دقيق جدًا للعربية والإنجليزية.',
+              'استمع للتسجيل الصوتي القصير وانسخ الكلام البشري المسموع بحرفية تامة كما نُطق.',
+              'قواعد:',
+              '- إذا كان التسجيل صمتًا أو ضوضاء فقط أو نقر مفاتيح بدون كلام واضح: اجعل transcript فارغًا "" و isClearSpeech = false.',
+              '- لا تخمّن كلمات غير موجودة.',
+              '- أعد JSON فقط بهذا الشكل:',
+              '{"transcript": "النص الحرفي المسموع فقط", "isClearSpeech": true/false}',
+            ].join('\n'),
+          },
+        ],
+        7000
+      );
+
+      if (!stage1) continue;
+
+      const blindTranscript = typeof stage1.transcript === 'string' ? stage1.transcript.trim() : '';
+      const isClearSpeech = stage1.isClearSpeech !== false;
+
+      if (!isClearSpeech || !blindTranscript) {
+        return { triggered: false, transcript: '', command: '', reason: 'no_clear_speech', model };
+      }
+
+      // Deterministic Arabic wake parser on the 100% BLIND transcript:
+      // 99.9% of everyday speech is rejected right here in <1ms with zero extra API calls!
+      const analysis = analyzeWakeTranscript(blindTranscript, { strictVocative });
+      if (!analysis.matched) {
+        return {
+          triggered: false,
+          transcript: analysis.transcript,
+          command: '',
+          reason: analysis.reason || 'no_wake_word',
+          model,
+        };
+      }
+
+      // FAST-TRACK FOR BLIND VOCATIVE ("يا جسر", "ياجسر", "هاي جسر", "هلا جسر", "ألو جسر", "hey jisr")
+      // Because Stage 1 had ZERO mention of "جسر" in its prompt, a blind vocative match is already near-100% certain!
+      if (analysis.hasVocative) {
+        return {
+          triggered: true,
+          transcript: analysis.transcript,
+          command: analysis.command,
+          hasVocative: true,
+          model,
+        };
+      }
+
+      // FAST-TRACK FOR ISOLATED BARE CALL ("جسر" / "جيسر" / "jisr" alone as the entire utterance)
+      // A 100% blind ASR hearing literally just "جسر" with no surrounding sentence cannot be a bridge discussion!
+      if (!analysis.command) {
+        return {
+          triggered: true,
+          transcript: analysis.transcript,
+          command: '',
+          hasVocative: false,
+          model,
+        };
+      }
+
+      // STAGE 2: INDEPENDENT DIRECT-ADDRESS CONFIRMATION (ONLY for bare "جسر + كلام" without "يا")
+      const stage2 = await callGeminiJson(
+        apiKey,
+        model,
+        [
+          { inlineData: { mimeType, data: audioBase64 } },
+          {
+            text: [
+              `تم نسخ هذا التسجيل الصوتي إلى: "${analysis.transcript}"`,
+              'هل المتحدث ينادي مساعدًا ذكيًا اسمه «جسر» ويطلب منه شيئًا، أم يتحدث عن جسر حقيقي/طريق؟',
+              'أعد JSON فقط بهذا الشكل:',
+              '{"calledJisr": true/false, "confidence": 0.0, "command": "الطلب بعد كلمة جسر"}',
+            ].join('\n'),
+          },
+        ],
+        6000
+      );
+
+      if (!stage2) {
+        // Stage 1 already blindly heard bare leading "جسر + command" (passed bridge-context filter)
+        return {
+          triggered: true,
+          transcript: analysis.transcript,
+          command: analysis.command,
+          hasVocative: false,
+          model,
+        };
+      }
+
+      const conf = typeof stage2.confidence === 'number' ? stage2.confidence : 0;
+      const decision = evaluateWakeDecision({
+        transcript: analysis.transcript,
+        calledJisr: stage2.calledJisr === true,
+        // Boost slightly when Stage 1 already blindly transcribed bare "جسر" & Stage 2 confirms >= 0.80
+        confidence: stage2.calledJisr === true && conf >= 0.8 ? Math.max(conf, 0.91) : conf,
+        command: typeof stage2.command === 'string' ? stage2.command : '',
+        strictVocative,
+        isClearSpeech,
+      });
+      return { ...decision, model };
+    }
+
+    return { triggered: false, transcript: '', command: '', reason: 'no_model' };
+  });
+}

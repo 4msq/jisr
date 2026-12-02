@@ -1,0 +1,795 @@
+/* Full-Screen Apple Liquid Glass Live Voice Call Overlay */
+
+.live-call-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  inline-size: 100dvw;
+  block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: calc(env(safe-area-inset-top, 12px) + 10px);
+  padding-block-end: calc(env(safe-area-inset-bottom, 12px) + 12px);
+  padding-inline: 14px;
+  color: #ffffff;
+  direction: rtl;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 24%, rgba(22, 38, 76, 0.98), rgba(5, 8, 18, 0.99) 74%);
+  backdrop-filter: blur(42px) saturate(190%);
+  -webkit-backdrop-filter: blur(42px) saturate(190%);
+  animation: liveOverlayIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes liveOverlayIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Ambient glowing background blobs reacting to call state */
+.live-call-ambient {
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.72;
+  transition: filter 0.6s ease, opacity 0.6s ease;
+}
+
+.live-call-ambient::before,
+.live-call-ambient::after {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(78px);
+  transition: background 0.7s ease, transform 0.7s ease;
+}
+
+.live-call-ambient::before {
+  inline-size: 360px;
+  block-size: 360px;
+  inset-block-start: 10%;
+  inset-inline-start: 12%;
+  background: radial-gradient(circle, rgba(10, 132, 255, 0.42), transparent 70%);
+  animation: ambientDriftA 9s ease-in-out infinite alternate;
+}
+
+.live-call-ambient::after {
+  inline-size: 340px;
+  block-size: 340px;
+  inset-block-end: 14%;
+  inset-inline-end: 8%;
+  background: radial-gradient(circle, rgba(100, 210, 255, 0.32), transparent 70%);
+  animation: ambientDriftB 11s ease-in-out infinite alternate;
+}
+
+.live-call-overlay[data-phase='speaking'] .live-call-ambient::before {
+  background: radial-gradient(circle, rgba(154, 91, 255, 0.5), transparent 70%);
+}
+.live-call-overlay[data-phase='speaking'] .live-call-ambient::after {
+  background: radial-gradient(circle, rgba(48, 209, 255, 0.44), transparent 70%);
+}
+
+.live-call-overlay[data-phase='tool'] .live-call-ambient::before {
+  background: radial-gradient(circle, rgba(255, 159, 10, 0.44), transparent 70%);
+}
+.live-call-overlay[data-phase='tool'] .live-call-ambient::after {
+  background: radial-gradient(circle, rgba(10, 132, 255, 0.36), transparent 70%);
+}
+
+.live-call-overlay[data-phase='muted'] .live-call-ambient::before {
+  background: radial-gradient(circle, rgba(120, 125, 140, 0.25), transparent 70%);
+}
+
+@keyframes ambientDriftA {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(28px, 22px) scale(1.12); }
+}
+@keyframes ambientDriftB {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(-24px, -18px) scale(1.14); }
+}
+
+/* Top Glass Header */
+.live-call-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.live-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.live-status-dot {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 999px;
+  background: #30d158;
+  box-shadow: 0 0 10px rgba(48, 209, 88, 0.8);
+  animation: liveDotPulse 1.8s ease-in-out infinite;
+}
+
+.live-call-overlay[data-phase='connecting'] .live-status-dot {
+  background: #ffd60a;
+  box-shadow: 0 0 10px rgba(255, 214, 10, 0.8);
+}
+.live-call-overlay[data-phase='speaking'] .live-status-dot {
+  background: #bf5af2;
+  box-shadow: 0 0 12px rgba(191, 90, 242, 0.9);
+}
+.live-call-overlay[data-phase='tool'] .live-status-dot {
+  background: #ff9f0a;
+  box-shadow: 0 0 12px rgba(255, 159, 10, 0.9);
+}
+.live-call-overlay[data-phase='muted'] .live-status-dot {
+  background: #8e8e93;
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes liveDotPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.32); opacity: 0.68; }
+}
+
+.live-meta-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-timer-pill {
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* Center Stage: Liquid Glass Orb + Waveform */
+.live-call-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 4px;
+}
+
+.live-orb-wrap {
+  position: relative;
+  inline-size: 224px;
+  block-size: 224px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.live-orb-ring {
+  position: absolute;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 210, 255, 0.28);
+  transition: transform 0.08s linear, opacity 0.2s ease, border-color 0.4s ease;
+  pointer-events: none;
+}
+
+.live-orb-ring.ring-1 {
+  inline-size: 176px;
+  block-size: 176px;
+  transform: scale(calc(1 + var(--orb-amp, 0) * 0.24));
+  border-color: rgba(100, 210, 255, 0.42);
+  box-shadow: 0 0 28px rgba(10, 132, 255, 0.26);
+}
+
+.live-orb-ring.ring-2 {
+  inline-size: 204px;
+  block-size: 204px;
+  transform: scale(calc(1 + var(--orb-amp, 0) * 0.36));
+  border-color: rgba(160, 120, 255, 0.24);
+}
+
+.live-orb-ring.ring-3 {
+  inline-size: 228px;
+  block-size: 228px;
+  transform: scale(calc(1 + var(--orb-amp, 0) * 0.46));
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.live-call-overlay[data-phase='speaking'] .live-orb-ring.ring-1 {
+  border-color: rgba(191, 90, 242, 0.58);
+  box-shadow: 0 0 36px rgba(191, 90, 242, 0.38);
+}
+
+.live-call-overlay[data-phase='tool'] .live-orb-ring.ring-1 {
+  border-color: rgba(255, 159, 10, 0.62);
+  box-shadow: 0 0 36px rgba(255, 159, 10, 0.36);
+}
+
+.live-orb-core {
+  position: relative;
+  inline-size: 146px;
+  block-size: 146px;
+  border-radius: 999px;
+  transform: scale(calc(1 + var(--orb-amp, 0) * 0.16));
+  transition: transform 0.08s linear, box-shadow 0.25s ease, background 0.5s ease;
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.05) 34%),
+    radial-gradient(circle at 65% 70%, rgba(100, 210, 255, 0.82), rgba(10, 132, 255, 0.86) 54%, rgba(56, 44, 152, 0.94) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.38);
+  box-shadow:
+    0 18px 46px rgba(10, 132, 255, 0.42),
+    0 0 calc(26px + var(--orb-amp, 0) * 44px) rgba(100, 210, 255, 0.52),
+    inset 0 2px 14px rgba(255, 255, 255, 0.5),
+    inset 0 -14px 26px rgba(15, 20, 60, 0.45);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.live-call-overlay[data-phase='speaking'] .live-orb-core {
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.06) 34%),
+    radial-gradient(circle at 65% 70%, rgba(100, 210, 255, 0.82), rgba(145, 76, 255, 0.9) 52%, rgba(72, 24, 148, 0.96) 100%);
+  box-shadow:
+    0 18px 48px rgba(164, 82, 255, 0.48),
+    0 0 calc(30px + var(--orb-amp, 0) * 52px) rgba(191, 90, 242, 0.62),
+    inset 0 2px 16px rgba(255, 255, 255, 0.52);
+}
+
+.live-call-overlay[data-phase='tool'] .live-orb-core {
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.06) 34%),
+    radial-gradient(circle at 65% 70%, rgba(255, 214, 10, 0.82), rgba(255, 149, 0, 0.9) 56%, rgba(156, 62, 10, 0.95) 100%);
+  box-shadow:
+    0 18px 44px rgba(255, 159, 10, 0.42),
+    0 0 38px rgba(255, 180, 30, 0.52),
+    inset 0 2px 16px rgba(255, 255, 255, 0.5);
+}
+
+.live-call-overlay[data-phase='muted'] .live-orb-core {
+  filter: saturate(0.25) brightness(0.76);
+}
+
+.live-orb-shimmer {
+  position: absolute;
+  inset: -30%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.26) 60deg,
+    transparent 130deg,
+    rgba(100, 210, 255, 0.3) 220deg,
+    transparent 360deg
+  );
+  animation: liveOrbSpin 7s linear infinite;
+}
+
+@keyframes liveOrbSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Liquid Waveform Bars inside Orb */
+.live-wave-bars {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  block-size: 46px;
+}
+
+.live-wave-bar {
+  inline-size: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+  transition: block-size 0.08s ease;
+}
+
+.live-persona-caption {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-persona-name {
+  font-size: 1.24rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.live-persona-sub {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* Live Arabic Captions Area */
+.live-captions-box {
+  inline-size: 100%;
+  max-inline-size: 560px;
+  max-block-size: 28dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.live-caption-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 11px;
+  border-radius: 14px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  animation: captionFade 0.18s ease;
+}
+
+.live-caption-line.user {
+  align-self: flex-start;
+  background: rgba(10, 132, 255, 0.24);
+  border: 1px solid rgba(100, 210, 255, 0.25);
+}
+
+.live-caption-line.assistant {
+  align-self: flex-end;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.live-caption-role {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+@keyframes captionFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Confirmation Banner inside Live Call */
+.live-confirm-banner {
+  position: relative;
+  z-index: 4;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  margin-inline: auto;
+  margin-block-end: 10px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: rgba(255, 159, 10, 0.22);
+  border: 1px solid rgba(255, 200, 80, 0.52);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-confirm-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* Optional Quick Text Interjection Bar */
+.live-text-bar {
+  position: relative;
+  z-index: 3;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  margin-inline: auto;
+  margin-block-end: 10px;
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.live-text-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 0.92rem;
+  padding-inline: 12px;
+}
+
+.live-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+/* Bottom Liquid Glass Dock */
+.live-call-dock {
+  position: relative;
+  z-index: 3;
+  flex-shrink: 0;
+  inline-size: 100%;
+  max-inline-size: 420px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+}
+
+.live-dock-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  inline-size: 48px;
+  block-size: 48px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.2s ease;
+}
+
+.live-dock-btn:active {
+  transform: scale(0.93);
+}
+
+.live-dock-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0c10;
+}
+
+.live-dock-btn-label {
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.live-end-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-inline-size: 86px;
+  max-inline-size: 122px;
+  block-size: 48px;
+  padding-inline: 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 130, 120, 0.45);
+  background: linear-gradient(135deg, #ff453a, #d70015);
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(255, 59, 48, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 0.14s ease, filter 0.18s ease;
+}
+
+.live-end-btn:active {
+  transform: scale(0.95);
+  filter: brightness(0.92);
+}
+
+/* Voice Selector Liquid Glass Sheet */
+.live-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1250;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.live-voice-sheet {
+  inline-size: 100%;
+  max-inline-size: 540px;
+  max-block-size: 76dvh;
+  overflow-y: auto;
+  padding: 18px 18px calc(env(safe-area-inset-bottom, 16px) + 18px);
+  border-radius: 28px 28px 0 0;
+  background: rgba(24, 28, 42, 0.88);
+  border-top: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 -18px 46px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: #ffffff;
+}
+
+.live-voice-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  text-align: start;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+
+.live-voice-option:active {
+  transform: scale(0.985);
+}
+
+.live-voice-option.selected {
+  background: rgba(10, 132, 255, 0.28);
+  border-color: rgba(100, 210, 255, 0.65);
+  box-shadow: 0 6px 20px rgba(10, 132, 255, 0.24);
+}
+
+.live-error-pill {
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(255, 69, 58, 0.24);
+  border: 1px solid rgba(255, 110, 100, 0.42);
+  color: #ffd5d2;
+  font-size: 0.84rem;
+  text-align: center;
+  max-inline-size: 520px;
+}
+
+/* Smart Mode Pill & Embedded Live PC Screen inside Voice Call */
+.live-smart-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.live-smart-pill.deep {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.32), rgba(10, 132, 255, 0.34));
+  border-color: rgba(168, 130, 255, 0.55);
+  box-shadow: 0 0 18px rgba(130, 100, 255, 0.28);
+}
+
+.live-smart-pill:active {
+  transform: scale(0.95);
+}
+
+.live-call-stage.with-screen {
+  justify-content: flex-start;
+  gap: 10px;
+  padding-block: 6px;
+}
+
+.live-pc-panel {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(10, 16, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  flex-shrink: 0;
+}
+
+.live-pc-panel.expanded {
+  flex: 1;
+  min-block-size: 0;
+  max-width: 100%;
+}
+
+.live-pc-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.live-pc-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-pc-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.live-pc-mini-btn.active {
+  background: rgba(10, 132, 255, 0.36);
+  border-color: rgba(100, 210, 255, 0.65);
+}
+
+.live-pc-mini-btn.vision-on {
+  background: rgba(48, 209, 88, 0.22);
+  border-color: rgba(48, 209, 88, 0.55);
+  color: #b7f7c9;
+}
+
+.live-pc-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 36dvh;
+  background: #04070f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.live-pc-panel.expanded .live-pc-video-wrap {
+  flex: 1;
+  aspect-ratio: auto;
+  max-height: none;
+  min-height: 48dvh;
+}
+
+.live-pc-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.live-pc-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.84rem;
+}
+
+.live-voice-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.live-voice-row.compact {
+  width: 100%;
+  max-width: 720px;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.live-orb-wrap.compact {
+  inline-size: 64px;
+  block-size: 64px;
+}
+
+.live-orb-wrap.compact .live-orb-ring.ring-1 {
+  inline-size: 54px;
+  block-size: 54px;
+}
+
+.live-orb-wrap.compact .live-orb-ring.ring-2 {
+  inline-size: 60px;
+  block-size: 60px;
+}
+
+.live-orb-wrap.compact .live-orb-ring.ring-3 {
+  inline-size: 66px;
+  block-size: 66px;
+}
+
+.live-orb-wrap.compact .live-orb-core {
+  inline-size: 46px;
+  block-size: 46px;
+}
+
+.live-orb-wrap.compact .live-wave-bars {
+  gap: 3px;
+}
+
+.live-orb-wrap.compact .live-wave-bar {
+  inline-size: 3px;
+}
+
+.live-captions-box.compact {
+  max-block-size: 16dvh;
+  min-block-size: 52px;
+  padding: 10px 12px;
+}
