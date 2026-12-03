@@ -20,14 +20,38 @@ describe('parseHomeOrder', () => {
 });
 
 describe('moveHomeCard', () => {
-  it('swaps with the neighbour and leaves the input untouched', () => {
+  it('swaps small cards and leaves the input untouched', () => {
     const before = [...DEFAULT_HOME_ORDER];
-    expect(moveHomeCard(before, 1, -1)).toEqual(['next', 'assistant', 'today', 'transfer', 'calls']);
+    expect(moveHomeCard(before, 2, -1)).toEqual(['assistant', 'today', 'next', 'transfer', 'calls']);
     expect(before).toEqual(DEFAULT_HOME_ORDER);
+  });
+
+  it('moves the wide assistant card a whole row at a time', () => {
+    expect(moveHomeCard(DEFAULT_HOME_ORDER, 0, 1)).toEqual(['next', 'today', 'assistant', 'transfer', 'calls']);
+    expect(moveHomeCard(['next', 'today', 'assistant', 'transfer', 'calls'], 2, 1)).toEqual([
+      'next', 'today', 'transfer', 'calls', 'assistant',
+    ]);
+  });
+
+  it('small cards jump over the assistant card', () => {
+    expect(moveHomeCard(['next', 'today', 'assistant', 'transfer', 'calls'], 1, 1)).toEqual([
+      'next', 'transfer', 'assistant', 'today', 'calls',
+    ]);
   });
 
   it('ignores moves past either end', () => {
     expect(moveHomeCard(DEFAULT_HOME_ORDER, 0, -1)).toBe(DEFAULT_HOME_ORDER);
     expect(moveHomeCard(DEFAULT_HOME_ORDER, 4, 1)).toBe(DEFAULT_HOME_ORDER);
+    expect(moveHomeCard(['next', 'today', 'transfer', 'calls', 'assistant'], 4, 1)).toEqual([
+      'next', 'today', 'transfer', 'calls', 'assistant',
+    ]);
+  });
+});
+
+describe('stored orders with the assistant at an odd slot', () => {
+  it('are pulled back to a valid row position', () => {
+    expect(parseHomeOrder('["calls","assistant","next","today","transfer"]')).toEqual([
+      'assistant', 'calls', 'next', 'today', 'transfer',
+    ]);
   });
 });

@@ -47,7 +47,7 @@ export const HomeOrderCard: React.FC = () => {
                 type="button"
                 className="icon-btn"
                 aria-label={`رفع ${LABELS.get(id)}`}
-                disabled={index === 0}
+                disabled={moveHomeCard(order, index, -1) === order}
                 onClick={() => move(index, -1)}
               >
                 <ChevronUp size={18} />
@@ -56,7 +56,7 @@ export const HomeOrderCard: React.FC = () => {
                 type="button"
                 className="icon-btn"
                 aria-label={`تنزيل ${LABELS.get(id)}`}
-                disabled={index === order.length - 1}
+                disabled={moveHomeCard(order, index, 1) === order}
                 onClick={() => move(index, 1)}
               >
                 <ChevronDown size={18} />
