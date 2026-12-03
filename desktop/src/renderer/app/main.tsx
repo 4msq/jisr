@@ -240,13 +240,12 @@ const App: React.FC = () => {
         setState((prev) => (prev ? { ...prev, wsConnected: connected } : prev));
       } else if (ev === 'downloads:changed') {
         void loadDownloads();
-        setPhonePull((p) => {
-          if (p?.mode !== 'download') return p;
-          setPhonePullNotice('وصل الملف إلى الكمبيوتر — اضغط «فتح»');
-          return null;
-        });
       } else if (ev === 'phone:previewReady') {
-        setPhonePreview(payload as PhonePreviewInfo);
+        const next = payload as PhonePreviewInfo;
+        setPhonePreview((prev) => {
+          if (prev && prev.path !== next.path) void window.jisrDesktop.discardPreviewFile(prev.path);
+          return next;
+        });
         setPhonePull(null);
         setPhonePullNotice(null);
       } else if (ev === 'tasks:changed') {
@@ -316,6 +315,15 @@ const App: React.FC = () => {
     }, PULL_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [phonePull]);
+
+  // A pulled phone file has arrived once the server sees a desktop copy of it too.
+  useEffect(() => {
+    if (phonePull?.mode !== 'download') return;
+    if (dlItems.some((i) => i.id === phonePull.id && i.availableOnBoth)) {
+      setPhonePull(null);
+      setPhonePullNotice('وصل الملف إلى الكمبيوتر — اضغط «فتح»');
+    }
+  }, [dlItems, phonePull]);
 
   const requestPhoneFile = async (item: DownloadCatalogItem, mode: 'preview' | 'download') => {
     setPhonePull({ id: item.id, mode });
@@ -1026,7 +1034,23 @@ const App: React.FC = () => {
                 </button>
               </div>
 
-              {phonePullNotice && <div className="sub" role="status">{phonePullNotice}</div>}
+              {phonePullNotice && (
+                <div className="row" role="status" style={{ gap: 8 }}>
+                  <span className="sub">{phonePullNotice}</span>
+                  {phonePull && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setPhonePull(null);
+                        setPhonePullNotice(null);
+                      }}
+                    >
+                      إلغاء
+                    </button>
+                  )}
+                </div>
+              )}
 
               {filteredDownloads.length === 0 ? (
                 <div className="sub">لا توجد ملفات مطابقة في قسم التنزيلات بعد.</div>

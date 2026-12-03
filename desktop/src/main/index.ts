@@ -672,6 +672,7 @@ function queuePushFiles(phoneId: string, filePaths: string[]) {
 }
 
 app.whenReady().then(async () => {
+  fs.rmSync(PREVIEW_DIR, { recursive: true, force: true }); // drop preview copies left from last run
   if (!hasSingleInstanceLock) return;
   warmPsWorker.warmUp();
   try {
