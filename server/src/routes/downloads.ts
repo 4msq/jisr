@@ -32,7 +32,10 @@ const uploadToPcSchema = z.object({
   destFolder: z.string().max(500).optional(),
   openAfterSave: z.boolean().optional(),
   desktopId: z.string().max(120).optional(),
+  preview: z.boolean().optional(),
 });
+
+const pullToPcSchema = z.object({ preview: z.boolean().optional() });
 
 export interface RawDownloadRow {
   id: string;
@@ -362,6 +365,51 @@ export function registerDownloadRoutes(
     return { ok: true, openedPath: res.data?.openedPath };
   });
 
+  // The PC asks the phone that holds a catalog file to send it over (download, or a preview copy).
+  app.post('/api/downloads/:id/pull-to-pc', { preHandler: requireAccount }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const dev = req.device!;
+    if (dev.kind !== 'desktop') {
+      return reply.code(403).send({ error: 'هذا الطلب متاح من الكمبيوتر فقط' });
+    }
+    const parsed = pullToPcSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'بيانات الطلب غير صالحة' });
+    }
+    const row = db
+      .prepare('SELECT * FROM downloads_catalog WHERE id = ? AND account_id = ? AND deleted_at IS NULL')
+      .get(id, dev.accountId!) as RawDownloadRow | undefined;
+    if (!row || row.device_kind !== 'phone') {
+      return reply.code(404).send({ error: 'الملف غير موجود على الجوال' });
+    }
+    const pairing = db
+      .prepare(
+        `SELECT perm_files FROM pairings
+         WHERE phone_id = ? AND desktop_id = ? AND revoked_at IS NULL`
+      )
+      .get(row.device_id, dev.deviceId) as { perm_files: number } | undefined;
+    if (!pairing) {
+      return reply.code(403).send({ error: 'هذا الجوال غير مقترن بهذا الكمبيوتر' });
+    }
+    if (!pairing.perm_files) {
+      return reply.code(403).send({ error: 'صلاحية نقل الملفات غير مفعلة لهذا الجوال' });
+    }
+    if (!hub.isDeviceOnline(row.device_id)) {
+      return reply.code(503).send({ error: 'افتح تطبيق جسر على الجوال ثم حاول مرة أخرى' });
+    }
+    const reqId = newId();
+    const preview = Boolean(parsed.data.preview);
+    hub.sendToDevice(row.device_id, {
+      type: 'file.upload_request',
+      reqId,
+      catalogItemId: row.id,
+      desktopId: dev.deviceId,
+      preview,
+      prompt: preview ? `جارٍ إرسال معاينة «${row.name}» إلى الكمبيوتر…` : `جارٍ إرسال «${row.name}» إلى الكمبيوتر…`,
+    });
+    return { ok: true, reqId };
+  });
+
   // Upload a file in chunks directly from the paired phone to the online Windows PC (no WebRTC required)
   app.post(
     '/api/downloads/upload-to-pc',
@@ -411,8 +459,9 @@ export function registerDownloadRoutes(
           offset: body.offset,
           b64: body.b64,
           eof: body.eof,
-          destFolder: body.destFolder,
-          openAfterSave: body.openAfterSave,
+          destFolder: body.preview ? undefined : body.destFolder,
+          openAfterSave: body.preview ? false : body.openAfterSave,
+          preview: body.preview,
         },
         30_000
       );
@@ -434,6 +483,11 @@ export function registerDownloadRoutes(
       const sha256 = typeof cmdRes.data.sha256 === 'string' ? cmdRes.data.sha256 : null;
       const mime = String(cmdRes.data.mime || body.mime || 'application/octet-stream');
       const nowIso = new Date().toISOString();
+
+      if (body.preview) {
+        // Preview copies live in a temp folder on the PC and are not part of the downloads catalog.
+        return { ok: true, completed: true, savedName, size, sha256, mime, desktopName: onlineDesk.name };
+      }
 
       let downloadId = newId();
       const existing = savedPath

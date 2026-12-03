@@ -124,6 +124,8 @@ class DownloadsHubService {
           destFolder: msg.destFolder,
           openAfterSave: msg.openAfterSave,
           prompt: msg.prompt,
+          desktopId: msg.desktopId,
+          preview: msg.preview,
         });
       }
     });
@@ -247,6 +249,8 @@ class DownloadsHubService {
     destFolder?: string | null;
     openAfterSave?: boolean;
     prompt: string;
+    desktopId?: string;
+    preview?: boolean;
     onComplete?: (names: string[], destFolder?: string) => void;
   }): Promise<void> {
     if (req.onComplete) {
@@ -285,6 +289,8 @@ class DownloadsHubService {
               const res = await this.uploadFileToPc(localFile, {
                 destFolder,
                 openAfterSave,
+                desktopId: req.desktopId,
+                preview: req.preview,
                 onProgress: (pct) => {
                   if (this.voiceBanner?.kind === 'upload_request' && this.voiceBanner.reqId === req.reqId) {
                     this.voiceBanner = { ...this.voiceBanner, progressPct: pct };
@@ -295,7 +301,9 @@ class DownloadsHubService {
               this.voiceBanner = {
                 kind: 'upload_request',
                 reqId: req.reqId,
-                prompt: `تم إرسال «${res.savedName}» إلى الكمبيوتر بنجاح`,
+                prompt: req.preview
+                ? `تم إرسال معاينة «${res.savedName}» إلى الكمبيوتر`
+                : `تم إرسال «${res.savedName}» إلى الكمبيوتر بنجاح`,
                 destFolder,
                 openAfterSave,
                 status: 'done',
@@ -330,6 +338,23 @@ class DownloadsHubService {
       } catch {
         // fall through to manual picker
       }
+    }
+
+    // A PC asked for a specific phone file: if it is gone, say so instead of opening the picker.
+    if (req.desktopId && req.catalogItemId) {
+      this.voiceBanner = {
+        kind: 'upload_request',
+        reqId: req.reqId,
+        prompt: req.prompt,
+        destFolder,
+        openAfterSave,
+        status: 'error',
+        progressPct: 0,
+        uploadedNames: [],
+        error: 'الملف لم يعد موجودًا على هذا الجوال',
+      };
+      this.notify();
+      return;
     }
 
     this.voiceBanner = {
@@ -432,6 +457,7 @@ class DownloadsHubService {
       destFolder?: string;
       openAfterSave?: boolean;
       desktopId?: string;
+      preview?: boolean;
       onProgress?: (pct: number) => void;
     }
   ): Promise<UploadToPcResult> {
@@ -456,6 +482,7 @@ class DownloadsHubService {
             destFolder: opts?.destFolder,
             openAfterSave: opts?.openAfterSave,
             desktopId: opts?.desktopId,
+            preview: opts?.preview,
           }),
         }
       );
@@ -482,6 +509,7 @@ class DownloadsHubService {
               destFolder: opts?.destFolder,
               openAfterSave: opts?.openAfterSave,
               desktopId: opts?.desktopId,
+              preview: opts?.preview,
             }),
           }
         );
@@ -497,6 +525,7 @@ class DownloadsHubService {
     if (!finalRes) {
       throw new Error('لم يكتمل رفع الملف إلى الكمبيوتر');
     }
+    if (opts?.preview) return finalRes; // preview copies are not transfers
 
     const completedAt = new Date().toISOString();
     await mobileDb.transfers.put({

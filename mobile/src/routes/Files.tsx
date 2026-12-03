@@ -10,6 +10,7 @@ import {
   Folder,
   File as FileIcon,
   FolderOpen,
+  Images,
   Plus,
   RefreshCw,
   Save,
@@ -64,6 +65,7 @@ export const FilesPage: React.FC = () => {
   const [dlPulls, setDlPulls] = useState<CatalogDownloadProgress[]>(downloadsHub.getActivePulls());
   const [localShaSet, setLocalShaSet] = useState<Set<string>>(new Set());
   const [dlError, setDlError] = useState<string | null>(null);
+  const [mediaSend, setMediaSend] = useState<{ text: string; error?: boolean } | null>(null);
   const [previewState, setPreviewState] = useState<{
     file: File;
     item: DownloadCatalogItem;
@@ -215,6 +217,26 @@ export const FilesPage: React.FC = () => {
     );
     if (!fileTransferEngine.isChannelOpen() && currentDesktop?.online) {
       void openFilesSession(currentDesktop.deviceId);
+    }
+  };
+
+  // Photos/videos go straight to the PC over HTTPS (no file session needed) and land in its downloads list.
+  const handleMediaToPc = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    try {
+      for (const [i, f] of files.entries()) {
+        const label = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
+        await downloadsHub.uploadFileToPc(f, {
+          desktopId: currentDesktop?.deviceId,
+          onProgress: (pct) => setMediaSend({ text: `${label}جارٍ إرسال «${f.name}» … ${pct}%` }),
+        });
+      }
+      setMediaSend({ text: files.length > 1 ? `تم إرسال ${files.length} ملفات إلى الكمبيوتر` : 'تم الإرسال إلى الكمبيوتر' });
+      await refreshDownloadsCatalog();
+    } catch (err) {
+      setMediaSend({ text: err instanceof Error ? err.message : 'تعذّر إرسال الملف إلى الكمبيوتر', error: true });
     }
   };
 
@@ -626,6 +648,23 @@ export const FilesPage: React.FC = () => {
             />
           </label>
 
+          <label
+            className={`btn btn-secondary ${currentDesktop?.online ? '' : 'disabled'}`}
+            style={{ cursor: currentDesktop?.online ? 'pointer' : 'not-allowed', opacity: currentDesktop?.online ? 1 : 0.5 }}
+          >
+            <Images size={18} />
+            <span>صور وفيديو للكمبيوتر</span>
+            <input
+              type="file"
+              multiple
+              accept="image/*,video/*"
+              data-testid="media-to-pc-input"
+              disabled={!currentDesktop?.online}
+              style={{ display: 'none' }}
+              onChange={(e) => void handleMediaToPc(e)}
+            />
+          </label>
+
           {roots.filter((r) => r.allowReceive).length > 0 && (
             <select
               className="select"
@@ -643,6 +682,15 @@ export const FilesPage: React.FC = () => {
             </select>
           )}
         </div>
+        {mediaSend && (
+          <div
+            className="muted"
+            role="status"
+            style={{ fontSize: '0.85rem', color: mediaSend.error ? 'var(--danger)' : undefined }}
+          >
+            {mediaSend.text}
+          </div>
+        )}
       </div>
 
       {/* Active & History transfers (separated from completed Downloads Hub) */}

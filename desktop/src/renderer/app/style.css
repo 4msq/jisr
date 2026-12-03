@@ -534,3 +534,35 @@ html[data-theme='light'] .win-nav-btn.active {
     -webkit-backdrop-filter: none !important;
   }
 }
+
+/* Colour-only palettes synced from the phone (data-palette on <html>, layered on dark). */
+html[data-palette='najdi'] {
+  --bg: #0b0d1a;
+  --primary: #d9a85b;
+  --primary-cyan: #e8c27e;
+  --primary-soft: rgba(217, 168, 91, 0.18);
+  --primary-glow: rgba(217, 168, 91, 0.32);
+  --card-grad: linear-gradient(145deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 58%, rgba(217, 168, 91, 0.05) 100%);
+}
+
+html[data-palette='gazelle'] {
+  --bg: #16070a;
+  --primary: #c8283a;
+  --primary-cyan: #e0566a;
+  --primary-soft: rgba(200, 40, 58, 0.2);
+  --primary-glow: rgba(200, 40, 58, 0.36);
+  --danger: #ff9f43;
+  --card-grad: linear-gradient(145deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 58%, rgba(200, 40, 58, 0.05) 100%);
+}
+
+html[data-palette='najdi'] body {
+  background-image:
+    radial-gradient(62% 58% at 88% 8%, rgba(217, 168, 91, 0.16) 0%, transparent 62%),
+    radial-gradient(52% 48% at 12% 88%, rgba(70, 62, 140, 0.26) 0%, transparent 60%);
+}
+
+html[data-palette='gazelle'] body {
+  background-image:
+    radial-gradient(62% 58% at 88% 8%, rgba(200, 40, 58, 0.2) 0%, transparent 62%),
+    radial-gradient(52% 48% at 12% 88%, rgba(120, 40, 30, 0.24) 0%, transparent 60%);
+}

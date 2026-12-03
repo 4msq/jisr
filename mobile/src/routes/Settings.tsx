@@ -27,7 +27,13 @@ import {
   setServerBaseUrl,
 } from '../lib/api';
 import { mobileDb } from '../lib/db';
-import { getThemePreference, setThemePreference, subscribeTheme, type ThemePreference } from '../lib/theme';
+import {
+  getThemePreference,
+  resolveEffectiveTheme,
+  setThemePreference,
+  subscribeTheme,
+  type ThemePreference,
+} from '../lib/theme';
 import { StateBox } from '../components/AsyncState';
 import { AiSettingsCard } from '../components/AiSettingsCard';
 import { ProSettingsSection } from '../components/ProSettingsSection';
@@ -176,6 +182,16 @@ export const SettingsPage: React.FC = () => {
     });
   }
 
+  // Mirror the phone's theme on every online paired PC (best effort; needs the control permission).
+  const chooseTheme = (pref: ThemePreference) => {
+    setThemePreference(pref);
+    const theme = pref === 'system' ? resolveEffectiveTheme(pref) : pref;
+    for (const d of devices) {
+      if (!d.online) continue;
+      void phoneWs.sendPcCommand(d.deviceId, { kind: 'control_jisr_app', target: 'app', action: 'set_theme', theme });
+    }
+  };
+
   return (
     <div className="col">
       {wsAuthError && (
@@ -206,7 +222,7 @@ export const SettingsPage: React.FC = () => {
               type="button"
               data-testid={`theme-btn-${opt.id}`}
               className={`ios-seg-btn ${themePref === opt.id ? 'active' : ''}`}
-              onClick={() => setThemePreference(opt.id)}
+              onClick={() => chooseTheme(opt.id)}
             >
               {opt.label}
             </button>
@@ -225,7 +241,7 @@ export const SettingsPage: React.FC = () => {
               type="button"
               data-testid={`theme-btn-${opt.id}`}
               className={`ios-seg-btn ${themePref === opt.id ? 'active' : ''}`}
-              onClick={() => setThemePreference(opt.id)}
+              onClick={() => chooseTheme(opt.id)}
             >
               <span
                 aria-hidden="true"

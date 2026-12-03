@@ -114,6 +114,39 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="col" style={{ gap: 14 }}>
+      {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
+      <div className="bento-card bento-span-2 bento-ai glass">
+        <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="bento-ai-main"
+            onClick={() => {
+              hapticTap();
+              navigate('/assistant');
+            }}
+          >
+            <span className="bento-icon-badge cyan">
+              <Sparkles size={20} />
+            </span>
+            <div className="col" style={{ gap: 2, textAlign: 'start' }}>
+              <span className="bento-title">المساعد الذكي</span>
+              <span className="bento-sub">تحكّم بالكمبيوتر والمهام بالمحادثة أو الصوت</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn btn-voice-live btn-sm"
+            onClick={() => {
+              hapticTap(10);
+              navigate('/assistant?live=1');
+            }}
+          >
+            <AudioWaveform size={17} />
+            <span>اتصال صوتي مباشر</span>
+          </button>
+        </div>
+      </div>
+
       {/* Hero PC Continuity Liquid Glass Card */}
       <section className={`hero-card ${heroTone} col`} style={{ gap: 16 }}>
         <div className="hero-orb-glow" aria-hidden="true" />
@@ -207,39 +240,6 @@ export const HomePage: React.FC = () => {
 
       {/* 2-Column Apple Liquid Glass Bento Widgets */}
       <section className="bento-grid" aria-label="الوصول السريع والملخص">
-        {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
-        <div className="bento-card bento-span-2 bento-ai glass" style={cardOrder('assistant')}>
-          <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="bento-ai-main"
-              onClick={() => {
-                hapticTap();
-                navigate('/assistant');
-              }}
-            >
-              <span className="bento-icon-badge cyan">
-                <Sparkles size={20} />
-              </span>
-              <div className="col" style={{ gap: 2, textAlign: 'start' }}>
-                <span className="bento-title">المساعد الذكي</span>
-                <span className="bento-sub">تحكّم بالكمبيوتر والمهام بالمحادثة أو الصوت</span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className="btn btn-voice-live btn-sm"
-              onClick={() => {
-                hapticTap(10);
-                navigate('/assistant?live=1');
-              }}
-            >
-              <AudioWaveform size={17} />
-              <span>اتصال صوتي مباشر</span>
-            </button>
-          </div>
-        </div>
-
         {/* Next Appointment Bento Widget */}
         <button
           type="button"

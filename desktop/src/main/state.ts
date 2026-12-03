@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { DevicePermissions, DownloadCatalogItem, HudAnchorPosition } from '@jisr/shared';
+import type { DesktopTheme, DevicePermissions, DownloadCatalogItem, HudAnchorPosition } from '@jisr/shared';
 
 export interface HudWindowPlacement {
   position: HudAnchorPosition;
@@ -53,7 +53,7 @@ export interface DesktopStateData {
   sharedFolders: SharedFolderConfig[];
   winDownloadsEnabled?: boolean;
   customWinDownloadsDir?: string | null;
-  theme?: 'dark' | 'light';
+  theme?: DesktopTheme;
   assistantFullControl?: boolean;
   hudLayout?: DesktopHudLayout;
   cachedDownloads?: DownloadCatalogItem[];
@@ -258,11 +258,12 @@ export class DesktopStateStore {
     this.saveData(this.data);
   }
 
-  getTheme(): 'dark' | 'light' {
-    return this.data.theme === 'light' ? 'light' : 'dark';
+  getTheme(): DesktopTheme {
+    const t = this.data.theme;
+    return t === 'light' || t === 'najdi' || t === 'gazelle' ? t : 'dark';
   }
 
-  setTheme(theme: 'dark' | 'light') {
+  setTheme(theme: DesktopTheme) {
     this.data.theme = theme;
     this.saveData(this.data);
   }
