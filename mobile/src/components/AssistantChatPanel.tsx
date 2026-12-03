@@ -675,7 +675,7 @@ export const AssistantChatPanel: React.FC<AssistantChatPanelProps> = ({
         {messages.length === 0 && !loadingHistory && (
           <div className="chat-welcome-card">
             <div className="chat-welcome-head">
-              <img src="/icon.svg?v=atom1" alt="" width={34} height={34} className="chat-welcome-icon" />
+              <img src="/icon.svg?v=bridge1" alt="" width={34} height={34} className="chat-welcome-icon" />
               <div className="col" style={{ gap: 2, minInlineSize: 0 }}>
                 <strong style={{ fontSize: '0.96rem' }}>
                   {inDesktopStream ? `مساعد الكمبيوتر (${desktopName || 'Windows'})` : 'أهلًا بك في مساعد جسر الذكي'}

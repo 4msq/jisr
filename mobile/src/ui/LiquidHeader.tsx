@@ -42,7 +42,7 @@ export const LiquidHeader: React.FC<LiquidHeaderProps> = ({
           ) : (
             <div className="app-brand">
               <span className="brand-mark">
-                <img src="/icon.svg?v=atom1" alt="" width={28} height={28} />
+                <img src="/icon.svg?v=bridge1" alt="" width={28} height={28} />
               </span>
               <span className="brand-name">جسر</span>
             </div>

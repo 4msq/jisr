@@ -29,6 +29,7 @@ import '@fontsource/ibm-plex-sans-arabic/600.css';
 import '@fontsource/ibm-plex-sans-arabic/700.css';
 import { DesktopLiveVoice } from './DesktopLiveVoice';
 import './style.css';
+import jisrLogo from './jisr-logo.png';
 
 type NavTab = 'home' | 'computer' | 'files' | 'tasks' | 'assistant';
 
@@ -294,21 +295,7 @@ const App: React.FC = () => {
     <div className="win-shell">
       <aside className="win-sidebar" aria-label="التنقل الرئيسي">
         <div className="win-brand">
-          <div
-            style={{
-              inlineSize: 34,
-              blockSize: 34,
-              borderRadius: 9,
-              background: 'linear-gradient(145deg, #071B36, #0A84FF)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              fontWeight: 700,
-            }}
-          >
-            <Monitor size={18} />
-          </div>
+          <img src={jisrLogo} alt="" width={34} height={34} style={{ borderRadius: 9, display: 'block' }} />
           <div>
             <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>جسر</div>
             <div className="sub" style={{ fontSize: '0.75rem' }}>Windows 11</div>
