@@ -25,9 +25,11 @@
             : p;
           var theme = eff === 'light' ? 'light' : 'dark';
           document.documentElement.dataset.theme = theme;
+          var palettes = { najdi: '#0b0d1a', gazelle: '#16070a' };
+          if (palettes[p]) document.documentElement.dataset.palette = p;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute('content', theme === 'light' ? '#eaf1fc' : '#050814');
+            meta.setAttribute('content', palettes[p] || (theme === 'light' ? '#eaf1fc' : '#050814'));
           }
         } catch (e) {}
       })();

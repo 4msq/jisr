@@ -33,6 +33,7 @@ import { hapticTap } from '../ui/routes';
 import { DailyBriefingCard } from '../components/DailyBriefingCard';
 import { UniversalClipboardCard } from '../components/UniversalClipboardCard';
 import { JarvisScenesCard } from '../components/JarvisScenesCard';
+import { getHomeOrder, subscribeHomeOrder, type HomeCardId } from '../lib/homeOrder';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -44,6 +45,10 @@ export const HomePage: React.FC = () => {
   const [lastTransfer, setLastTransfer] = useState<TransferHistoryRow | null>(null);
   const [todayOccs, setTodayOccs] = useState<TaskOccurrence[]>([]);
   const [rtcSnap, setRtcSnap] = useState(() => rtcSessionManager.getSnapshot());
+  const [homeOrder, setHomeOrderState] = useState(getHomeOrder);
+  useEffect(() => subscribeHomeOrder(() => setHomeOrderState(getHomeOrder())), []);
+  // CSS `order` re-positions the bento cards without touching their markup.
+  const cardOrder = (id: HomeCardId) => ({ order: homeOrder.indexOf(id) });
 
   useEffect(() => {
     taskSyncEngine.init();
@@ -203,7 +208,7 @@ export const HomePage: React.FC = () => {
       {/* 2-Column Apple Liquid Glass Bento Widgets */}
       <section className="bento-grid" aria-label="الوصول السريع والملخص">
         {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
-        <div className="bento-card bento-span-2 bento-ai glass">
+        <div className="bento-card bento-span-2 bento-ai glass" style={cardOrder('assistant')}>
           <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -243,6 +248,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/tasks');
           }}
+          style={cardOrder('next')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge blue">
@@ -284,6 +290,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/tasks');
           }}
+          style={cardOrder('today')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge green">
@@ -314,6 +321,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/files');
           }}
+          style={cardOrder('transfer')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge indigo">
@@ -360,6 +368,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/phone-setup');
           }}
+          style={cardOrder('calls')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge orange">

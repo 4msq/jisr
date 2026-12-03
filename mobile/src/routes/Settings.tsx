@@ -32,6 +32,7 @@ import { StateBox } from '../components/AsyncState';
 import { AiSettingsCard } from '../components/AiSettingsCard';
 import { ProSettingsSection } from '../components/ProSettingsSection';
 import { JarvisControlSection } from '../components/JarvisControlSection';
+import { HomeOrderCard } from '../components/HomeOrderCard';
 
 interface HealthLinks {
   publicUrl: string | null;
@@ -211,7 +212,40 @@ export const SettingsPage: React.FC = () => {
             </button>
           ))}
         </div>
+        <div className="muted" style={{ fontSize: '0.85rem' }}>ألوان خاصة</div>
+        <div className="ios-segmented" role="group" aria-label="ألوان خاصة">
+          {(
+            [
+              { id: 'najdi', label: 'الليل النجدي', swatch: '#d9a85b' },
+              { id: 'gazelle', label: 'دم الغزال', swatch: '#c8283a' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`theme-btn-${opt.id}`}
+              className={`ios-seg-btn ${themePref === opt.id ? 'active' : ''}`}
+              onClick={() => setThemePreference(opt.id)}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'inline-block',
+                  inlineSize: 12,
+                  blockSize: 12,
+                  borderRadius: 999,
+                  background: opt.swatch,
+                  marginInlineEnd: 6,
+                  verticalAlign: 'middle',
+                }}
+              />
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      <HomeOrderCard />
 
       <div className="card col">
         <div className="row-between">
