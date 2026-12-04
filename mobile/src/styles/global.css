@@ -2107,10 +2107,10 @@ html[data-theme='light'] .textarea {
 }
 
 .chat-composer-pill .voice-mic-trigger {
-  inline-size: 40px !important;
-  block-size: 40px !important;
-  min-inline-size: 40px !important;
-  min-block-size: 40px !important;
+  inline-size: 44px !important;
+  block-size: 44px !important;
+  min-inline-size: 44px !important;
+  min-block-size: 44px !important;
   flex-shrink: 0;
 }
 
@@ -2143,8 +2143,8 @@ html[data-theme='light'] .textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 40px;
-  block-size: 40px;
+  inline-size: 44px;
+  block-size: 44px;
   flex-shrink: 0;
   border-radius: 999px;
   border: 0.5px solid rgba(125, 211, 252, 0.45);
@@ -2679,4 +2679,13 @@ html[data-palette] .assistant-autospeak-icon.on {
   background: var(--primary-soft);
   border-color: rgba(var(--tint-rgb), 0.5);
   color: var(--accent);
+}
+
+/* Keep the in-stream assistant inside its drawer: the messages scroll, the composer stays reachable. */
+.computer-assistant-drawer > .chat-panel-embedded {
+  flex: 1;
+  min-block-size: 0;
+}
+.computer-assistant-drawer .chat-messages-embedded {
+  min-block-size: 0;
 }

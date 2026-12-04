@@ -39,9 +39,10 @@ sw.addEventListener('activate', (event) => {
       // Wipe ALL legacy Workbox precache & stale caches immediately so iOS PWA never stays stuck on old UI
       const keys = await caches.keys();
       await Promise.all(keys.filter((k) => k !== RUNTIME_CACHE).map((k) => caches.delete(k)));
+      // Only pages an older worker already controlled need reloading; a first visit is already fresh.
+      const updatedClients = await sw.clients.matchAll({ type: 'window' });
       await sw.clients.claim();
-      const allClients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const client of allClients) {
+      for (const client of updatedClients) {
         try {
           client.postMessage({ type: 'JISR_SW_ACTIVATED' });
           if (typeof client.navigate === 'function') {

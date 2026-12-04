@@ -305,6 +305,8 @@ test('Acceptance A: dual monitors, control Monitor 2 (x<0), gestures, keyboard, 
 
     // Click physical (-1500, 360) on DISPLAY2 in landscape (u = 420/1920, v = 360/1080)
     const countBeforeLandscapeClick = readTrace(traceFile).length;
+    // In a 390px-tall landscape view Monitor 2 sits below the fold; scroll it clear of the tab bar first.
+    await video2.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const landPos = await computeVideoClickCoords(video2, 420 / 1920, 360 / 1080);
     await page.mouse.click(landPos.x, landPos.y);
 

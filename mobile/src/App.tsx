@@ -65,7 +65,13 @@ export const App: React.FC = () => {
         void checkVersion();
       }
     };
+    // First install also fires controllerchange (uncontrolled -> controlled); only an update needs a reload.
+    let hadController = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller);
     const onControllerChange = () => {
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
       void triggerFreshReload();
     };
 
