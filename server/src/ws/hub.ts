@@ -521,7 +521,8 @@ export class WsHub {
         reqId: msg.reqId,
         phoneId: dev.deviceId,
         phoneName: dev.name,
-        cmd: msg.cmd,
+        // `unrestricted` bypasses the desktop's shared-folder checks; only server-side calls may set it.
+        cmd: { ...msg.cmd, unrestricted: undefined } as PcQuickCommand,
       });
       return;
     }

@@ -178,7 +178,7 @@ class WarmPowerShellWorker {
 
     // Transport script via Base64 UTF-8 so Arabic text, quotes & multi-line scripts never corrupt stdin framing
     const wrappedScript = next.cwd
-      ? `$__jisrPrevLoc = Get-Location; try { Set-Location -LiteralPath '${next.cwd.replace(/'/g, "''")}'; ${next.script}\n } finally { Set-Location -LiteralPath $__jisrPrevLoc.Path }`
+      ? `$__jisrPrevLoc = Get-Location; try { Set-Location -LiteralPath '${next.cwd.replace(/['‘’‚‛]/g, "''")}'; ${next.script}\n } finally { Set-Location -LiteralPath $__jisrPrevLoc.Path }`
       : next.script;
     const b64 = Buffer.from(wrappedScript, 'utf8').toString('base64');
     const sentinelPrefix = `__JISR_PS_DONE_${next.id}_`;

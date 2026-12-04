@@ -143,7 +143,7 @@ function truncateText(text: string, maxChars = MAX_SHELL_OUTPUT_CHARS): string {
 }
 
 function psSingleQuote(s: string): string {
-  return `'${s.replace(/'/g, "''")}'`;
+  return `'${s.replace(/['‘’‚‛]/g, "''")}'`;
 }
 
 async function execPowerShell(
@@ -1546,6 +1546,10 @@ public class JisrAudio {
       }
       const safeName = sanitizeFilename(cmd.fileName || 'file.bin');
       let entry = activeChunkWrites.get(uploadId);
+      if (!entry && cmd.offset > 0) {
+        // Earlier chunks are gone (restart or another PC): writing here would save a zero-padded file.
+        return { ok: false, error: 'انقطع رفع الملف، أعد المحاولة من البداية' };
+      }
       if (!entry || cmd.offset === 0) {
         const destDir = resolveUploadDestDir(cmd.destFolder, ctx);
         fs.mkdirSync(destDir, { recursive: true });

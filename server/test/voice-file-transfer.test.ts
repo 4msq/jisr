@@ -329,4 +329,74 @@ describe('Voice Bidirectional File Transfer (PC <-> Phone)', () => {
       catalogItemId: phoneItemId,
     });
   });
+
+  it('upload-to-pc drops openAfterSave and destFolder for a phone without control permission', async () => {
+    const { config, tmpDir } = makeTempConfig();
+    const ctx = await createApp(config, { logger: false, startScheduler: false });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+    const { desktopId, phoneId, phoneToken } = seedPairedAccount(ctx);
+    ctx.db.prepare('UPDATE pairings SET perm_control = 0 WHERE phone_id = ?').run(phoneId);
+    ctx.hub.isDeviceOnline = (id: string) => id === desktopId;
+    const sent: PcQuickCommand[] = [];
+    ctx.hub.executePcCommandOnDesktop = async (_d: string, _p: string, cmd: PcQuickCommand) => {
+      sent.push(cmd);
+      return { ok: true, data: { completed: false, bytesWritten: 3 } };
+    };
+
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/downloads/upload-to-pc',
+      headers: { authorization: `Bearer ${phoneToken}` },
+      payload: {
+        uploadId: 'up_noctl_1',
+        name: 'evil.exe',
+        offset: 0,
+        b64: Buffer.from('abc').toString('base64'),
+        eof: false,
+        destFolder: 'C:\\Users\\x\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup',
+        openAfterSave: true,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(sent[0]).toMatchObject({ kind: 'write_file_chunk', openAfterSave: false, destFolder: undefined });
+  });
+
+  it('hub strips a phone-supplied unrestricted flag before relaying pc.command to the desktop', async () => {
+    const { config, tmpDir } = makeTempConfig();
+    const ctx = await createApp(config, { logger: false, startScheduler: false });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+    const { accountId, desktopId, phoneId } = seedPairedAccount(ctx);
+    ctx.hub.isDeviceOnline = (id: string) => id === desktopId;
+    const relayed: WsServerMessage[] = [];
+    ctx.hub.sendToDevice = (_id: string, msg: WsServerMessage) => {
+      relayed.push(msg);
+      return true;
+    };
+
+    const hubInternals = ctx.hub as unknown as {
+      handleAuthenticatedMessage: (client: unknown, msg: unknown) => void;
+    };
+    hubInternals.handleAuthenticatedMessage(
+      {
+        socket: { readyState: 1, send: () => {} },
+        device: { deviceId: phoneId, accountId, kind: 'phone', name: 'iPhone', publicKey: 'pk-p' },
+      },
+      {
+        type: 'pc.command',
+        reqId: 'r1',
+        desktopId,
+        cmd: { kind: 'read_file_slice', filePath: 'C:\\secret.txt', offset: 0, length: 10, unrestricted: true },
+      }
+    );
+
+    const msg = relayed.find((m) => m.type === 'pc.command') as { cmd: PcQuickCommand } | undefined;
+    expect(msg).toBeDefined();
+    expect((msg!.cmd as { unrestricted?: boolean }).unrestricted).toBeUndefined();
+  });
 });

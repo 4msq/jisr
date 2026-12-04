@@ -377,7 +377,7 @@ export function registerDownloadRoutes(
 
       const pairedDesktops = db
         .prepare(
-          `SELECT d.id, d.name, p.perm_files
+          `SELECT d.id, d.name, p.perm_files, p.perm_control
            FROM pairings p
            JOIN devices d ON d.id = p.desktop_id
            WHERE p.account_id = ? AND p.revoked_at IS NULL AND d.revoked_at IS NULL
@@ -388,6 +388,7 @@ export function registerDownloadRoutes(
         id: string;
         name: string;
         perm_files: number;
+        perm_control: number;
       }>;
 
       const candidates = body.desktopId
@@ -400,6 +401,8 @@ export function registerDownloadRoutes(
       if (dev.kind === 'phone' && !onlineDesk.perm_files) {
         return reply.code(403).send({ error: 'صلاحية نقل الملفات غير مفعلة لهذا الجوال' });
       }
+      // Opening the file or saving outside the receive folder is PC control, not just file transfer.
+      const canControl = dev.kind !== 'phone' || Boolean(onlineDesk.perm_control);
 
       const cmdRes = await hub.executePcCommandOnDesktop(
         onlineDesk.id,
@@ -411,8 +414,8 @@ export function registerDownloadRoutes(
           offset: body.offset,
           b64: body.b64,
           eof: body.eof,
-          destFolder: body.destFolder,
-          openAfterSave: body.openAfterSave,
+          destFolder: canControl ? body.destFolder : undefined,
+          openAfterSave: canControl ? body.openAfterSave : false,
         },
         30_000
       );

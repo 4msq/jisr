@@ -162,7 +162,8 @@ export async function createApp(
     await app.register(fastifyStatic, {
       root: config.mobileDistDir,
       prefix: '/',
-      wildcard: false,
+      // Wildcard serving finds files built after startup (new hashed assets after a mobile rebuild).
+      wildcard: true,
       cacheControl: false,
       etag: true,
       setHeaders: (res, filePath) => {
@@ -190,7 +191,8 @@ export async function createApp(
         req.url.startsWith('/ws') ||
         req.url.startsWith('/webhooks/') ||
         req.url.startsWith('/dev/') ||
-        req.url.startsWith('/install/')
+        req.url.startsWith('/install/') ||
+        req.url.startsWith('/assets/')
       ) {
         return reply.code(404).send({ error: 'المسار غير موجود' });
       }
