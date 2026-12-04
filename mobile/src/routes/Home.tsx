@@ -33,7 +33,7 @@ import { hapticTap } from '../ui/routes';
 import { DailyBriefingCard } from '../components/DailyBriefingCard';
 import { UniversalClipboardCard } from '../components/UniversalClipboardCard';
 import { JarvisScenesCard } from '../components/JarvisScenesCard';
-import { getHomeOrder, subscribeHomeOrder, type HomeCardId } from '../lib/homeOrder';
+import { getHomeOrder, getSectionOrder, subscribeHomeOrder, type HomeCardId, type HomeSectionId } from '../lib/homeOrder';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -46,9 +46,18 @@ export const HomePage: React.FC = () => {
   const [todayOccs, setTodayOccs] = useState<TaskOccurrence[]>([]);
   const [rtcSnap, setRtcSnap] = useState(() => rtcSessionManager.getSnapshot());
   const [homeOrder, setHomeOrderState] = useState(getHomeOrder);
-  useEffect(() => subscribeHomeOrder(() => setHomeOrderState(getHomeOrder())), []);
+  const [sectionOrder, setSectionOrderState] = useState(getSectionOrder);
+  useEffect(
+    () =>
+      subscribeHomeOrder(() => {
+        setHomeOrderState(getHomeOrder());
+        setSectionOrderState(getSectionOrder());
+      }),
+    []
+  );
   // CSS `order` re-positions the bento cards without touching their markup.
   const cardOrder = (id: HomeCardId) => ({ order: homeOrder.indexOf(id) });
+  const sectionPos = (id: HomeSectionId) => sectionOrder.indexOf(id);
 
   useEffect(() => {
     taskSyncEngine.init();
@@ -115,7 +124,7 @@ export const HomePage: React.FC = () => {
   return (
     <div className="col" style={{ gap: 14 }}>
       {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
-      <div className="bento-card bento-span-2 bento-ai glass">
+      <div className="bento-card bento-span-2 bento-ai glass" style={{ order: sectionPos('assistant') }}>
         <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
           <button
             type="button"
@@ -148,7 +157,7 @@ export const HomePage: React.FC = () => {
       </div>
 
       {/* Hero PC Continuity Liquid Glass Card */}
-      <section className={`hero-card ${heroTone} col`} style={{ gap: 16 }}>
+      <section className={`hero-card ${heroTone} col`} style={{ gap: 16, order: sectionPos('pc') }}>
         <div className="hero-orb-glow" aria-hidden="true" />
         <div className="row-between" style={{ position: 'relative', zIndex: 1, alignItems: 'flex-start' }}>
           <div className="row" style={{ gap: 12 }}>
@@ -234,12 +243,18 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* Daily Smart Briefing, Jarvis Scenes & Universal Clipboard */}
-      <DailyBriefingCard />
-      <JarvisScenesCard pcOnline={Boolean(primaryDesktop?.online)} />
-      <UniversalClipboardCard pcOnline={Boolean(primaryDesktop?.online)} />
+      <div className="home-section" style={{ order: sectionPos('briefing') }}>
+        <DailyBriefingCard />
+      </div>
+      <div className="home-section" style={{ order: sectionPos('scenes') }}>
+        <JarvisScenesCard pcOnline={Boolean(primaryDesktop?.online)} />
+      </div>
+      <div className="home-section" style={{ order: sectionPos('clipboard') }}>
+        <UniversalClipboardCard pcOnline={Boolean(primaryDesktop?.online)} />
+      </div>
 
       {/* 2-Column Apple Liquid Glass Bento Widgets */}
-      <section className="bento-grid" aria-label="الوصول السريع والملخص">
+      <section className="bento-grid" aria-label="الوصول السريع والملخص" style={{ order: sectionPos('quick') }}>
         {/* Next Appointment Bento Widget */}
         <button
           type="button"
@@ -383,7 +398,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* Interactive Today's Tasks Quick Checklist */}
-      <section className="card col" style={{ gap: 12 }}>
+      <section className="card col" style={{ gap: 12, order: sectionPos('schedule') }}>
         <div className="row-between">
           <div className="row" style={{ gap: 8 }}>
             <Calendar size={18} color="var(--primary)" />

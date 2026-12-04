@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HOME_ORDER, moveHomeCard, parseHomeOrder } from './homeOrder';
+import { DEFAULT_HOME_ORDER, DEFAULT_SECTION_ORDER, moveHomeCard, parseHomeOrder, parseSectionOrder } from './homeOrder';
 
 describe('parseHomeOrder', () => {
   it('returns the default when nothing is stored', () => {
@@ -32,5 +32,16 @@ describe('moveHomeCard', () => {
   it('ignores moves past either end', () => {
     expect(moveHomeCard(DEFAULT_HOME_ORDER, 0, -1)).toBe(DEFAULT_HOME_ORDER);
     expect(moveHomeCard(DEFAULT_HOME_ORDER, 3, 1)).toBe(DEFAULT_HOME_ORDER);
+  });
+});
+
+describe('parseSectionOrder', () => {
+  it('keeps a valid custom section order and rejects broken ones', () => {
+    const custom = ['schedule', 'pc', 'assistant', 'briefing', 'scenes', 'clipboard', 'quick'];
+    expect(parseSectionOrder(JSON.stringify(custom))).toEqual(custom);
+    expect(parseSectionOrder(null)).toEqual(DEFAULT_SECTION_ORDER);
+    expect(parseSectionOrder('["pc","pc"]')).toEqual(DEFAULT_SECTION_ORDER);
+    // a card order must not be mistaken for a section order
+    expect(parseSectionOrder(JSON.stringify(DEFAULT_HOME_ORDER))).toEqual(DEFAULT_SECTION_ORDER);
   });
 });

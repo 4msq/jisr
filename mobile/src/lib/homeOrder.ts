@@ -1,4 +1,5 @@
 export type HomeCardId = 'next' | 'today' | 'transfer' | 'calls';
+export type HomeSectionId = 'assistant' | 'pc' | 'briefing' | 'scenes' | 'clipboard' | 'quick' | 'schedule';
 
 export const HOME_CARDS: ReadonlyArray<{ id: HomeCardId; label: string }> = [
   { id: 'next', label: 'أقرب موعد' },
@@ -7,48 +8,70 @@ export const HOME_CARDS: ReadonlyArray<{ id: HomeCardId; label: string }> = [
   { id: 'calls', label: 'تذكيرات الاتصال' },
 ];
 
-export const DEFAULT_HOME_ORDER: HomeCardId[] = HOME_CARDS.map((c) => c.id);
+/** Whole blocks of the home page; the small cards above live inside 'quick'. */
+export const HOME_SECTIONS: ReadonlyArray<{ id: HomeSectionId; label: string }> = [
+  { id: 'assistant', label: 'المساعد الذكي' },
+  { id: 'pc', label: 'حالة الكمبيوتر' },
+  { id: 'briefing', label: 'موجز اليوم' },
+  { id: 'scenes', label: 'أوضاع جسر' },
+  { id: 'clipboard', label: 'الحافظة المشتركة' },
+  { id: 'quick', label: 'البطاقات السريعة' },
+  { id: 'schedule', label: 'جدول اليوم' },
+];
 
-const STORAGE_KEY = 'jisr_home_order';
+export const DEFAULT_HOME_ORDER: HomeCardId[] = HOME_CARDS.map((c) => c.id);
+export const DEFAULT_SECTION_ORDER: HomeSectionId[] = HOME_SECTIONS.map((s) => s.id);
+
+const CARDS_KEY = 'jisr_home_order';
+const SECTIONS_KEY = 'jisr_home_sections';
 const listeners = new Set<() => void>();
 
-/** Accepts only an exact permutation of the known cards; anything else falls back to the default. */
-export function parseHomeOrder(raw: string | null): HomeCardId[] {
+/** Accepts only an exact permutation of `defaults`; anything else falls back to the default. */
+function parseOrder<T extends string>(raw: string | null, defaults: readonly T[]): T[] {
   try {
     const arr: unknown = raw ? JSON.parse(raw) : null;
     if (
       Array.isArray(arr) &&
-      arr.length === DEFAULT_HOME_ORDER.length &&
+      arr.length === defaults.length &&
       new Set(arr).size === arr.length &&
-      arr.every((id) => DEFAULT_HOME_ORDER.includes(id as HomeCardId))
+      arr.every((id) => defaults.includes(id as T))
     ) {
-      return arr as HomeCardId[];
+      return arr as T[];
     }
   } catch {
     // invalid JSON → default
   }
-  return [...DEFAULT_HOME_ORDER];
+  return [...defaults];
 }
 
-export function getHomeOrder(): HomeCardId[] {
+function readOrder<T extends string>(key: string, defaults: readonly T[]): T[] {
   try {
-    return parseHomeOrder(localStorage.getItem(STORAGE_KEY));
+    return parseOrder(localStorage.getItem(key), defaults);
   } catch {
-    return [...DEFAULT_HOME_ORDER];
+    return [...defaults];
   }
 }
 
-export function setHomeOrder(order: HomeCardId[]) {
+function writeOrder(key: string, order: readonly string[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(order));
+    localStorage.setItem(key, JSON.stringify(order));
   } catch {
     // ignore
   }
   for (const fn of listeners) fn();
 }
 
-/** Returns a new order with the card at `index` moved up (-1) or down (+1); the same array if it cannot move. */
-export function moveHomeCard(order: HomeCardId[], index: number, delta: -1 | 1): HomeCardId[] {
+export const parseHomeOrder = (raw: string | null) => parseOrder(raw, DEFAULT_HOME_ORDER);
+export const parseSectionOrder = (raw: string | null) => parseOrder(raw, DEFAULT_SECTION_ORDER);
+
+export const getHomeOrder = () => readOrder(CARDS_KEY, DEFAULT_HOME_ORDER);
+export const getSectionOrder = () => readOrder(SECTIONS_KEY, DEFAULT_SECTION_ORDER);
+
+export const setHomeOrder = (order: HomeCardId[]) => writeOrder(CARDS_KEY, order);
+export const setSectionOrder = (order: HomeSectionId[]) => writeOrder(SECTIONS_KEY, order);
+
+/** Returns a new order with the item at `index` moved up (-1) or down (+1); the same array if it cannot move. */
+export function moveHomeCard<T>(order: T[], index: number, delta: -1 | 1): T[] {
   const target = index + delta;
   if (target < 0 || target >= order.length) return order;
   const next = [...order];

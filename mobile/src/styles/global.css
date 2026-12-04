@@ -2689,3 +2689,8 @@ html[data-palette] .assistant-autospeak-icon.on {
 .computer-assistant-drawer .chat-messages-embedded {
   min-block-size: 0;
 }
+
+/* Home section wrappers: hide when the card inside renders nothing, so no empty gap is left. */
+.home-section:empty {
+  display: none;
+}
