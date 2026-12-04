@@ -110,6 +110,10 @@ test('Core Acceptance 5: Original icons, small screen (375x667) 5-tab RTL naviga
     await page.goto(`${rig.serverUrl}/assistant`);
     const sendBtn = page.getByTestId('assistant-send-btn');
     await expect(sendBtn).toBeVisible();
+    // Measure after the route-entry scale animation settles (infinite pulses excluded).
+    await page.waitForFunction(() =>
+      document.getAnimations().every((an) => an.playState !== 'running' || an.effect?.getTiming().iterations === Infinity)
+    );
     const sendBox = await sendBtn.boundingBox();
     expect(sendBox).toBeTruthy();
     expect(sendBox!.height).toBeGreaterThanOrEqual(44);
