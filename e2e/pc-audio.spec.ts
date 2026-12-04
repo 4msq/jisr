@@ -35,7 +35,8 @@ test('PC audio: phone hears PC sound and can mute it', async ({ page }) => {
       const ctx = new AudioContext();
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      g.gain.value = 0.05;
+      // Loopback level follows the PC's volume; a louder tone keeps the check well above silence (0).
+    g.gain.value = 0.3;
       osc.frequency.value = 523;
       osc.connect(g).connect(ctx.destination);
       osc.start();
