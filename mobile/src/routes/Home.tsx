@@ -33,6 +33,7 @@ import { hapticTap } from '../ui/routes';
 import { DailyBriefingCard } from '../components/DailyBriefingCard';
 import { UniversalClipboardCard } from '../components/UniversalClipboardCard';
 import { JarvisScenesCard } from '../components/JarvisScenesCard';
+import { getHomeOrder, subscribeHomeOrder, type HomeCardId } from '../lib/homeOrder';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -44,6 +45,10 @@ export const HomePage: React.FC = () => {
   const [lastTransfer, setLastTransfer] = useState<TransferHistoryRow | null>(null);
   const [todayOccs, setTodayOccs] = useState<TaskOccurrence[]>([]);
   const [rtcSnap, setRtcSnap] = useState(() => rtcSessionManager.getSnapshot());
+  const [homeOrder, setHomeOrderState] = useState(getHomeOrder);
+  useEffect(() => subscribeHomeOrder(() => setHomeOrderState(getHomeOrder())), []);
+  // CSS `order` re-positions the bento cards without touching their markup.
+  const cardOrder = (id: HomeCardId) => ({ order: homeOrder.indexOf(id) });
 
   useEffect(() => {
     taskSyncEngine.init();
@@ -109,6 +114,39 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="col" style={{ gap: 14 }}>
+      {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
+      <div className="bento-card bento-span-2 bento-ai glass">
+        <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="bento-ai-main"
+            onClick={() => {
+              hapticTap();
+              navigate('/assistant');
+            }}
+          >
+            <span className="bento-icon-badge cyan">
+              <Sparkles size={20} />
+            </span>
+            <div className="col" style={{ gap: 2, textAlign: 'start' }}>
+              <span className="bento-title">المساعد الذكي</span>
+              <span className="bento-sub">تحكّم بالكمبيوتر والمهام بالمحادثة أو الصوت</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn btn-voice-live btn-sm"
+            onClick={() => {
+              hapticTap(10);
+              navigate('/assistant?live=1');
+            }}
+          >
+            <AudioWaveform size={17} />
+            <span>اتصال صوتي مباشر</span>
+          </button>
+        </div>
+      </div>
+
       {/* Hero PC Continuity Liquid Glass Card */}
       <section className={`hero-card ${heroTone} col`} style={{ gap: 16 }}>
         <div className="hero-orb-glow" aria-hidden="true" />
@@ -202,39 +240,6 @@ export const HomePage: React.FC = () => {
 
       {/* 2-Column Apple Liquid Glass Bento Widgets */}
       <section className="bento-grid" aria-label="الوصول السريع والملخص">
-        {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
-        <div className="bento-card bento-span-2 bento-ai glass">
-          <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="bento-ai-main"
-              onClick={() => {
-                hapticTap();
-                navigate('/assistant');
-              }}
-            >
-              <span className="bento-icon-badge cyan">
-                <Sparkles size={20} />
-              </span>
-              <div className="col" style={{ gap: 2, textAlign: 'start' }}>
-                <span className="bento-title">المساعد الذكي</span>
-                <span className="bento-sub">تحكّم بالكمبيوتر والمهام بالمحادثة أو الصوت</span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className="btn btn-voice-live btn-sm"
-              onClick={() => {
-                hapticTap(10);
-                navigate('/assistant?live=1');
-              }}
-            >
-              <AudioWaveform size={17} />
-              <span>اتصال صوتي مباشر</span>
-            </button>
-          </div>
-        </div>
-
         {/* Next Appointment Bento Widget */}
         <button
           type="button"
@@ -243,6 +248,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/tasks');
           }}
+          style={cardOrder('next')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge blue">
@@ -284,6 +290,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/tasks');
           }}
+          style={cardOrder('today')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge green">
@@ -314,6 +321,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/files');
           }}
+          style={cardOrder('transfer')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge indigo">
@@ -360,6 +368,7 @@ export const HomePage: React.FC = () => {
             hapticTap();
             navigate('/phone-setup');
           }}
+          style={cardOrder('calls')}
         >
           <div className="row-between" style={{ inlineSize: '100%' }}>
             <span className="bento-icon-badge orange">

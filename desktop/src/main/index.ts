@@ -13,11 +13,11 @@ import { ServerClient, type PairingSessionInfo } from './serverClient.js';
 import { createAppTray } from './tray.js';
 import { SessionManager } from './sessions.js';
 import { hashFileSha256, PcFileService } from './files.js';
-import { executeLocalPcCommand, inferMimeType } from './pcCommands.js';
+import { executeLocalPcCommand, inferMimeType, PREVIEW_DIR } from './pcCommands.js';
 import { warmPsWorker } from './psWorker.js';
 import { DesktopProWatcher } from './monitorWatcher.js';
 import { computeAnchoredWindowCoords, JarvisOverlayHud } from './jarvisHud.js';
-import type { PcQuickCommand } from '@jisr/shared';
+import { makeKeepBothFilename, type DesktopTheme, type PcQuickCommand } from '@jisr/shared';
 
 app.commandLine.appendSwitch('enable-features', 'MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -672,6 +672,7 @@ function queuePushFiles(phoneId: string, filePaths: string[]) {
 }
 
 app.whenReady().then(async () => {
+  fs.rmSync(PREVIEW_DIR, { recursive: true, force: true }); // drop preview copies left from last run
   if (!hasSingleInstanceLock) return;
   warmPsWorker.warmUp();
   try {
@@ -978,6 +979,7 @@ app.whenReady().then(async () => {
         getPrimaryReceiveDir,
         isFullAssistantControlEnabled: () => store.getAssistantFullControl(),
         onSyncDownloads: () => syncDesktopDownloadsCatalog(),
+        onPreviewReady: (info) => emitToApp('phone:previewReady', info),
         onToggleJarvisHud: (visible) => (jarvisHud ? jarvisHud.toggle(visible) : false),
         onSetGuardState: (armed, captureOnActivity) => {
           proWatcher?.setGuardState(armed, captureOnActivity);
@@ -1004,8 +1006,8 @@ app.whenReady().then(async () => {
     await setAutoLaunchEnabled(Boolean(enabled));
     return buildAppState();
   });
-  ipcMain.handle('jisr:setTheme', async (_e, theme: 'dark' | 'light') => {
-    store.setTheme(theme === 'light' ? 'light' : 'dark');
+  ipcMain.handle('jisr:setTheme', async (_e, theme: DesktopTheme) => {
+    store.setTheme(isDesktopTheme(theme) ? theme : 'dark');
     return buildAppState();
   });
   ipcMain.handle('jisr:setAssistantFullControl', async (_e, enabled: boolean) => {
@@ -1070,6 +1072,41 @@ app.whenReady().then(async () => {
     const data = await serverClient.authFetch<{ items: DownloadCatalogItem[]; syncedAt: string }>('/api/downloads');
     store.setCachedDownloads(data.items, data.syncedAt);
     return { items: data.items, syncedAt: data.syncedAt, offline: false };
+  });
+  // Ask the phone holding a catalog file to send it here (to Downloads, or as a temp preview copy).
+  ipcMain.handle('jisr:pullPhoneFile', async (_e, downloadId: string, preview: boolean) => {
+    try {
+      await serverClient.authFetch(`/api/downloads/${encodeURIComponent(String(downloadId))}/pull-to-pc`, {
+        method: 'POST',
+        body: JSON.stringify({ preview: Boolean(preview) }),
+      });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : 'تعذّر طلب الملف من الجوال' };
+    }
+  });
+  ipcMain.handle('jisr:readPreviewFile', async (_e, filePath: string) => {
+    const real = resolvePreviewPath(filePath);
+    if (!real) throw new Error('ملف المعاينة غير موجود');
+    return fs.promises.readFile(real);
+  });
+  ipcMain.handle('jisr:savePreviewFile', async (_e, filePath: string) => {
+    const real = resolvePreviewPath(filePath);
+    if (!real) return { ok: false, error: 'ملف المعاينة غير موجود' };
+    const destDir = getPrimaryReceiveDir();
+    fs.mkdirSync(destDir, { recursive: true });
+    const savedName = makeKeepBothFilename(path.basename(real), (c) => fs.existsSync(path.join(destDir, c)));
+    const savedPath = path.join(destDir, savedName);
+    await fs.promises.copyFile(real, savedPath);
+    await fs.promises.unlink(real).catch(() => {});
+    const sha256 = await hashFileSha256(savedPath);
+    await syncDesktopDownloadsCatalog({ savedPath, savedName, sha256 }).catch(() => {});
+    return { ok: true, savedPath };
+  });
+  ipcMain.handle('jisr:discardPreviewFile', async (_e, filePath: string) => {
+    const real = resolvePreviewPath(filePath);
+    if (real) await fs.promises.unlink(real).catch(() => {});
+    return { ok: true };
   });
   ipcMain.handle('jisr:openLocalFile', async (_e, filePath: string) => {
     if (!filePath || !fs.existsSync(filePath)) {
@@ -1336,6 +1373,18 @@ app.whenReady().then(async () => {
   setTimeout(() => sessionManager?.prewarmRtcHost(), 1500);
 });
 
+/** Only files directly inside the temp preview folder may be read, saved or discarded through IPC. */
+function resolvePreviewPath(filePath: unknown): string | null {
+  if (typeof filePath !== 'string' || !filePath) return null;
+  const resolved = path.resolve(filePath);
+  if (path.dirname(resolved) !== path.resolve(PREVIEW_DIR) || !fs.existsSync(resolved)) return null;
+  return resolved;
+}
+
+function isDesktopTheme(t: unknown): t is DesktopTheme {
+  return t === 'dark' || t === 'light' || t === 'najdi' || t === 'gazelle';
+}
+
 async function handleControlJisrApp(
   cmd: Extract<PcQuickCommand, { kind: 'control_jisr_app' }>
 ): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }> {
@@ -1348,7 +1397,7 @@ async function handleControlJisrApp(
   }
 
   // 2. App-level settings (theme, wake word)
-  if (cmd.action === 'set_theme' && (cmd.theme === 'dark' || cmd.theme === 'light')) {
+  if (cmd.action === 'set_theme' && isDesktopTheme(cmd.theme)) {
     store.setTheme(cmd.theme);
     emitToApp('state:refresh', await buildAppState());
     return { ok: true, data: { theme: cmd.theme } };

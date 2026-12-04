@@ -416,4 +416,96 @@ describe('Voice Bidirectional File Transfer (PC <-> Phone)', () => {
     expect(msg).toBeDefined();
     expect((msg!.cmd as { unrestricted?: boolean }).unrestricted).toBeUndefined();
   });
+
+  it('PC pulls a phone-only file: asks that phone, and a preview copy never enters the catalog', async () => {
+    const { config, tmpDir } = makeTempConfig();
+    const ctx = await createApp(config, { logger: false, startScheduler: false });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+    const { accountId, desktopId, phoneId, desktopToken, phoneToken } = seedPairedAccount(ctx);
+    const phoneItemId = newId();
+    const nowIso = new Date().toISOString();
+    ctx.db
+      .prepare(
+        `INSERT INTO downloads_catalog (id, account_id, device_id, device_name, device_kind, name, mime, size, sha256, source, local_ref, completed_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, 'iPhone Eyad', 'phone', 'IMG_0001.jpg', 'image/jpeg', 1234, NULL, 'imported', 'idb:x', ?, ?, NULL)`
+      )
+      .run(phoneItemId, accountId, phoneId, nowIso, nowIso);
+
+    const sent: Array<{ to: string; msg: WsServerMessage }> = [];
+    ctx.hub.isDeviceOnline = (id: string) => id === desktopId || id === phoneId;
+    ctx.hub.sendToDevice = (to: string, msg: WsServerMessage) => {
+      sent.push({ to, msg });
+      return true;
+    };
+
+    // Only a desktop may pull
+    const byPhone = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/downloads/${phoneItemId}/pull-to-pc`,
+      headers: { authorization: `Bearer ${phoneToken}` },
+      payload: { preview: true },
+    });
+    expect(byPhone.statusCode).toBe(403);
+
+    const pull = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/downloads/${phoneItemId}/pull-to-pc`,
+      headers: { authorization: `Bearer ${desktopToken}` },
+      payload: { preview: true },
+    });
+    expect(pull.statusCode).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe(phoneId);
+    expect(sent[0].msg).toMatchObject({
+      type: 'file.upload_request',
+      catalogItemId: phoneItemId,
+      desktopId,
+      preview: true,
+    });
+
+    // Phone offline → clear error instead of a silent wait
+    ctx.hub.isDeviceOnline = (id: string) => id === desktopId;
+    const offline = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/downloads/${phoneItemId}/pull-to-pc`,
+      headers: { authorization: `Bearer ${desktopToken}` },
+      payload: {},
+    });
+    expect(offline.statusCode).toBe(503);
+
+    // The phone answers with a preview upload: forwarded as preview, no catalog row added
+    ctx.hub.isDeviceOnline = (id: string) => id === desktopId || id === phoneId;
+    const cmds: PcQuickCommand[] = [];
+    ctx.hub.executePcCommandOnDesktop = async (_d: string, _f: string, cmd: PcQuickCommand) => {
+      cmds.push(cmd);
+      return {
+        ok: true,
+        data: { completed: true, savedPath: 'C:\Temp\jisr-preview\IMG_0001.jpg', savedName: 'IMG_0001.jpg', size: 3, mime: 'image/jpeg' },
+      };
+    };
+    const countBefore = (ctx.db.prepare('SELECT COUNT(*) AS n FROM downloads_catalog').get() as { n: number }).n;
+    const up = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/downloads/upload-to-pc',
+      headers: { authorization: `Bearer ${phoneToken}` },
+      payload: {
+        uploadId: 'u_preview_1',
+        name: 'IMG_0001.jpg',
+        mime: 'image/jpeg',
+        offset: 0,
+        b64: Buffer.from('abc').toString('base64'),
+        eof: true,
+        desktopId,
+        preview: true,
+        destFolder: 'Desktop',
+      },
+    });
+    expect(up.statusCode).toBe(200);
+    expect(cmds[0]).toMatchObject({ kind: 'write_file_chunk', preview: true, destFolder: undefined });
+    const countAfter = (ctx.db.prepare('SELECT COUNT(*) AS n FROM downloads_catalog').get() as { n: number }).n;
+    expect(countAfter).toBe(countBefore);
+  });
 });

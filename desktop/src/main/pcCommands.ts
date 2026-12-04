@@ -21,6 +21,8 @@ export interface PcCommandContext {
   getPrimaryReceiveDir: () => string;
   isFullAssistantControlEnabled?: () => boolean;
   onSyncDownloads?: () => Promise<void>;
+  /** A phone sent a preview copy (temp folder, not in the downloads catalog). */
+  onPreviewReady?: (info: { path: string; name: string; mime: string; size: number }) => void;
   onToggleJarvisHud?: (visible?: boolean) => boolean;
   onSetGuardState?: (armed: boolean, captureOnActivity?: boolean) => void;
   onControlJisrApp?: (
@@ -35,6 +37,9 @@ interface CommandLogEntry {
 }
 
 const commandExecutionLog = new Map<string, CommandLogEntry>();
+
+/** Temp folder for phone files the user only wants to look at before downloading. */
+export const PREVIEW_DIR = path.join(os.tmpdir(), 'jisr-preview');
 
 function guessMimeFromExt(filename: string): string {
   const ext = path.extname(filename).toLowerCase();
@@ -1551,7 +1556,7 @@ public class JisrAudio {
         return { ok: false, error: 'انقطع رفع الملف، أعد المحاولة من البداية' };
       }
       if (!entry || cmd.offset === 0) {
-        const destDir = resolveUploadDestDir(cmd.destFolder, ctx);
+        const destDir = cmd.preview ? PREVIEW_DIR : resolveUploadDestDir(cmd.destFolder, ctx);
         fs.mkdirSync(destDir, { recursive: true });
         const partPath = path.join(destDir, `.jisr-up-${uploadId}.part`);
         entry = {
@@ -1594,6 +1599,14 @@ public class JisrAudio {
       const st = fs.statSync(finalPath);
       const sha256 = await hashFileSha256(finalPath);
       const mime = guessMimeFromExt(finalPath);
+
+      if (cmd.preview) {
+        ctx.onPreviewReady?.({ path: finalPath, name: finalName, mime, size: st.size });
+        return {
+          ok: true,
+          data: { completed: true, savedPath: finalPath, savedName: finalName, size: st.size, sha256, mime },
+        };
+      }
 
       if (cmd.openAfterSave && process.env.JISR_SKIP_SHELL_OPEN !== '1') {
         void shell.openPath(finalPath);

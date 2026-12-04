@@ -1,3 +1,6 @@
+/** Desktop app theme; najdi/gazelle are colour palettes layered on dark (synced from the phone). */
+export type DesktopTheme = 'dark' | 'light' | 'najdi' | 'gazelle';
+
 export type DeviceKind = 'phone' | 'desktop';
 
 export interface AccountSettings {
@@ -155,6 +158,8 @@ export type PcQuickCommand =
       eof: boolean;
       destFolder?: string;
       openAfterSave?: boolean;
+      /** Save to a temp preview folder on the PC instead of the downloads folder (no catalog row). */
+      preview?: boolean;
       commandId?: string;
     }
   | { kind: 'organize_preview'; filterKind: 'images_today' | 'pdfs_today' | 'all_today'; destFolderName: string; commandId?: string }
@@ -227,7 +232,7 @@ export type PcQuickCommand =
       monitor?: number;
       opacity?: number;
       alwaysOnTop?: boolean;
-      theme?: 'dark' | 'light';
+      theme?: DesktopTheme;
       wakeEnabled?: boolean;
       title?: string;
       buttons?: string[];
@@ -490,6 +495,9 @@ export type WsServerMessage =
       destFolder?: string;
       openAfterSave?: boolean;
       prompt: string;
+      /** Set when a PC asked for this phone file: send it to that PC and never fall back to the picker. */
+      desktopId?: string;
+      preview?: boolean;
     }
   | { type: 'clipboard.updated'; entry: ClipboardEntryDto }
   | { type: 'pc.alert'; alert: PcAlertDto }

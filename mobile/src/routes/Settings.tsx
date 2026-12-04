@@ -27,11 +27,18 @@ import {
   setServerBaseUrl,
 } from '../lib/api';
 import { mobileDb } from '../lib/db';
-import { getThemePreference, setThemePreference, subscribeTheme, type ThemePreference } from '../lib/theme';
+import {
+  getThemePreference,
+  resolveEffectiveTheme,
+  setThemePreference,
+  subscribeTheme,
+  type ThemePreference,
+} from '../lib/theme';
 import { StateBox } from '../components/AsyncState';
 import { AiSettingsCard } from '../components/AiSettingsCard';
 import { ProSettingsSection } from '../components/ProSettingsSection';
 import { JarvisControlSection } from '../components/JarvisControlSection';
+import { HomeOrderCard } from '../components/HomeOrderCard';
 
 interface HealthLinks {
   publicUrl: string | null;
@@ -175,6 +182,16 @@ export const SettingsPage: React.FC = () => {
     });
   }
 
+  // Mirror the phone's theme on every online paired PC (best effort; needs the control permission).
+  const chooseTheme = (pref: ThemePreference) => {
+    setThemePreference(pref);
+    const theme = pref === 'system' ? resolveEffectiveTheme(pref) : pref;
+    for (const d of devices) {
+      if (!d.online) continue;
+      void phoneWs.sendPcCommand(d.deviceId, { kind: 'control_jisr_app', target: 'app', action: 'set_theme', theme });
+    }
+  };
+
   return (
     <div className="col">
       {wsAuthError && (
@@ -205,13 +222,46 @@ export const SettingsPage: React.FC = () => {
               type="button"
               data-testid={`theme-btn-${opt.id}`}
               className={`ios-seg-btn ${themePref === opt.id ? 'active' : ''}`}
-              onClick={() => setThemePreference(opt.id)}
+              onClick={() => chooseTheme(opt.id)}
             >
               {opt.label}
             </button>
           ))}
         </div>
+        <div className="muted" style={{ fontSize: '0.85rem' }}>ألوان خاصة</div>
+        <div className="ios-segmented" role="group" aria-label="ألوان خاصة">
+          {(
+            [
+              { id: 'najdi', label: 'الليل النجدي', swatch: '#d9a85b' },
+              { id: 'gazelle', label: 'دم الغزال', swatch: '#c8283a' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`theme-btn-${opt.id}`}
+              className={`ios-seg-btn ${themePref === opt.id ? 'active' : ''}`}
+              onClick={() => chooseTheme(opt.id)}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'inline-block',
+                  inlineSize: 12,
+                  blockSize: 12,
+                  borderRadius: 999,
+                  background: opt.swatch,
+                  marginInlineEnd: 6,
+                  verticalAlign: 'middle',
+                }}
+              />
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      <HomeOrderCard />
 
       <div className="card col">
         <div className="row-between">

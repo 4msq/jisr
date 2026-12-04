@@ -11,6 +11,7 @@ import {
   Send,
   RefreshCw,
   ExternalLink,
+  Eye,
   Plus,
   Download,
   AudioLines,
@@ -23,11 +24,13 @@ import {
   type AssistantMessageDto,
   type DownloadCatalogItem,
   type TaskRecord,
+  type DesktopTheme,
 } from '@jisr/shared';
 import '@fontsource/ibm-plex-sans-arabic/400.css';
 import '@fontsource/ibm-plex-sans-arabic/600.css';
 import '@fontsource/ibm-plex-sans-arabic/700.css';
 import { DesktopLiveVoice } from './DesktopLiveVoice';
+import { PhonePreviewModal, type PhonePreviewInfo } from './PhonePreviewModal';
 import './style.css';
 import jisrLogo from './jisr-logo.png';
 
@@ -37,7 +40,7 @@ interface DesktopApi {
   getState: () => Promise<DesktopState>;
   setServerUrl: (url: string) => Promise<DesktopState>;
   setAutoLaunch: (enabled: boolean) => Promise<DesktopState>;
-  setTheme: (theme: 'dark' | 'light') => Promise<DesktopState>;
+  setTheme: (theme: DesktopTheme) => Promise<DesktopState>;
   setAssistantFullControl: (enabled: boolean) => Promise<DesktopState>;
   getAiStatus: () => Promise<{ configured: boolean; textModel: string | null; liveModels: string[]; ttsModel: string | null }>;
   setAiKey: (apiKey: string) => Promise<{ ok: boolean; configured: boolean; textModel: string | null }>;
@@ -48,6 +51,10 @@ interface DesktopApi {
   getDownloads: () => Promise<{ items: DownloadCatalogItem[]; syncedAt: string | null; offline: boolean }>;
   syncDownloadsNow: () => Promise<{ items: DownloadCatalogItem[]; syncedAt: string | null; offline: boolean }>;
   openLocalFile: (filePath: string) => Promise<{ ok: boolean }>;
+  pullPhoneFile: (downloadId: string, preview: boolean) => Promise<{ ok: boolean; error?: string }>;
+  readPreviewFile: (filePath: string) => Promise<Uint8Array<ArrayBuffer>>;
+  savePreviewFile: (filePath: string) => Promise<{ ok: boolean; savedPath?: string; error?: string }>;
+  discardPreviewFile: (filePath: string) => Promise<{ ok: boolean }>;
   getTasks: () => Promise<{ tasks: TaskRecord[] }>;
   createQuickTask: (input: { title: string; date: string; startTime?: string | null }) => Promise<{ ok: boolean }>;
   getAssistantMessages: () => Promise<{ messages: AssistantMessageDto[] }>;
@@ -84,7 +91,7 @@ interface DesktopState {
   lanUrl?: string;
   tailscaleUrl?: string;
   autoLaunch?: boolean;
-  theme?: 'dark' | 'light';
+  theme?: DesktopTheme;
   assistantFullControl?: boolean;
   winDownloadsEnabled?: boolean;
   winDownloadsDir?: string;
@@ -149,6 +156,11 @@ const App: React.FC = () => {
   const [dlOffline, setDlOffline] = useState(false);
   const [dlSearch, setDlSearch] = useState('');
   const [dlFilter, setDlFilter] = useState<'all' | 'self' | 'peer'>('all');
+  // Fetching a file that lives only on the phone: 'preview' → temp copy shown in a modal, 'download' → saved here.
+  const [phonePull, setPhonePull] = useState<{ id: string; mode: 'preview' | 'download' } | null>(null);
+  const [phonePullNotice, setPhonePullNotice] = useState<string | null>(null);
+  const [phonePreview, setPhonePreview] = useState<PhonePreviewInfo | null>(null);
+  const [previewSaving, setPreviewSaving] = useState(false);
 
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -163,8 +175,11 @@ const App: React.FC = () => {
   const [aiKeySaving, setAiKeySaving] = useState(false);
   const [aiKeyNotice, setAiKeyNotice] = useState<string | null>(null);
 
-  const applyDocTheme = (th?: 'dark' | 'light') => {
-    document.documentElement.dataset.theme = th === 'light' ? 'light' : 'dark';
+  const applyDocTheme = (th?: DesktopTheme) => {
+    const root = document.documentElement;
+    root.dataset.theme = th === 'light' ? 'light' : 'dark';
+    if (th === 'najdi' || th === 'gazelle') root.dataset.palette = th;
+    else delete root.dataset.palette;
   };
 
   const load = useCallback(async () => {
@@ -226,6 +241,14 @@ const App: React.FC = () => {
         setState((prev) => (prev ? { ...prev, wsConnected: connected } : prev));
       } else if (ev === 'downloads:changed') {
         void loadDownloads();
+      } else if (ev === 'phone:previewReady') {
+        const next = payload as PhonePreviewInfo;
+        setPhonePreview((prev) => {
+          if (prev && prev.path !== next.path) void window.jisrDesktop.discardPreviewFile(prev.path);
+          return next;
+        });
+        setPhonePull(null);
+        setPhonePullNotice(null);
       } else if (ev === 'tasks:changed') {
         void loadTasks();
       } else if (ev === 'session:started' || ev === 'session:ended' || ev === 'session:incoming') {
@@ -284,6 +307,55 @@ const App: React.FC = () => {
       return true;
     });
   }, [dlItems, dlFilter, dlSearch]);
+
+  useEffect(() => {
+    if (!phonePull) return;
+    const timer = window.setTimeout(() => {
+      setPhonePull(null);
+      setPhonePullNotice('لم يصل الملف من الجوال — تأكد أن تطبيق جسر مفتوح على الجوال ثم حاول مرة أخرى');
+    }, PULL_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phonePull]);
+
+  // A pulled phone file has arrived once the server sees a desktop copy of it too.
+  useEffect(() => {
+    if (phonePull?.mode !== 'download') return;
+    if (dlItems.some((i) => i.id === phonePull.id && i.availableOnBoth)) {
+      setPhonePull(null);
+      setPhonePullNotice('وصل الملف إلى الكمبيوتر — اضغط «فتح»');
+    }
+  }, [dlItems, phonePull]);
+
+  const requestPhoneFile = async (item: DownloadCatalogItem, mode: 'preview' | 'download') => {
+    setPhonePull({ id: item.id, mode });
+    setPhonePullNotice(mode === 'preview' ? 'جارٍ جلب المعاينة من الجوال…' : 'جارٍ تنزيل الملف من الجوال…');
+    const res = await window.jisrDesktop.pullPhoneFile(item.id, mode === 'preview');
+    if (!res.ok) {
+      setPhonePull(null);
+      setPhonePullNotice(res.error || 'تعذّر طلب الملف من الجوال');
+    }
+  };
+
+  const closePhonePreview = () => {
+    if (phonePreview) void window.jisrDesktop.discardPreviewFile(phonePreview.path);
+    setPhonePreview(null);
+  };
+
+  const savePhonePreview = async () => {
+    if (!phonePreview) return;
+    setPreviewSaving(true);
+    try {
+      const res = await window.jisrDesktop.savePreviewFile(phonePreview.path);
+      if (!res.ok) throw new Error(res.error);
+      setPhonePreview(null);
+      setPhonePullNotice('تم حفظ الملف على الكمبيوتر');
+      void loadDownloads();
+    } catch (e) {
+      setPhonePullNotice(e instanceof Error && e.message ? e.message : 'تعذّر حفظ الملف');
+    } finally {
+      setPreviewSaving(false);
+    }
+  };
 
   if (!state) {
     return <div className="wrap">جارٍ تشغيل عميل جسر...</div>;
@@ -949,6 +1021,24 @@ const App: React.FC = () => {
                 </button>
               </div>
 
+              {phonePullNotice && (
+                <div className="row" role="status" style={{ gap: 8 }}>
+                  <span className="sub">{phonePullNotice}</span>
+                  {phonePull && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setPhonePull(null);
+                        setPhonePullNotice(null);
+                      }}
+                    >
+                      إلغاء
+                    </button>
+                  )}
+                </div>
+              )}
+
               {filteredDownloads.length === 0 ? (
                 <div className="sub">لا توجد ملفات مطابقة في قسم التنزيلات بعد.</div>
               ) : (
@@ -979,6 +1069,29 @@ const App: React.FC = () => {
                             <ExternalLink size={15} />
                             <span>فتح</span>
                           </button>
+                        ) : item.deviceKind === 'phone' ? (
+                          <>
+                            {canPreviewOnPc(item) && (
+                              <button
+                                type="button"
+                                className="btn"
+                                disabled={Boolean(phonePull)}
+                                onClick={() => void requestPhoneFile(item, 'preview')}
+                              >
+                                <Eye size={15} />
+                                <span>{phonePull?.id === item.id && phonePull.mode === 'preview' ? 'جارٍ الجلب…' : 'معاينة'}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn primary"
+                              disabled={Boolean(phonePull)}
+                              onClick={() => void requestPhoneFile(item, 'download')}
+                            >
+                              <Download size={15} />
+                              <span>{phonePull?.id === item.id && phonePull.mode === 'download' ? 'جارٍ التنزيل…' : 'تنزيل'}</span>
+                            </button>
+                          </>
                         ) : (
                           <span className="sub">محفوظ على الجوال</span>
                         )}
@@ -1212,9 +1325,26 @@ const App: React.FC = () => {
           </div>
         )}
       </main>
+      {phonePreview && (
+        <PhonePreviewModal
+          info={phonePreview}
+          isSaving={previewSaving}
+          onSave={() => void savePhonePreview()}
+          onClose={closePhonePreview}
+        />
+      )}
     </div>
   );
 };
+
+const PREVIEW_MAX_BYTES = 300 * 1024 * 1024;
+const PULL_TIMEOUT_MS = 5 * 60_000; // large videos go up in 1.5 MB chunks
+
+/** Photos and videos small enough to load into memory for an in-app preview. */
+function canPreviewOnPc(item: DownloadCatalogItem): boolean {
+  const media = /^(image|video)\//.test(item.mime) || /\.(png|jpe?g|gif|webp|bmp|mp4|mov|m4v|webm)$/i.test(item.name);
+  return media && item.size <= PREVIEW_MAX_BYTES;
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
