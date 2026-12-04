@@ -63,10 +63,22 @@ test('home customization: reorder sections and colour-only themes', async ({ pag
       }, p);
     const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim());
 
-    await setPalette(null);
-    const baseLayout = await layoutOf(page);
-    const basePrimary = await primary();
+    // Cards such as the daily briefing load asynchronously; compare only once the page stops changing.
+    const stableLayout = async () => {
+      let prev = await layoutOf(page);
+      for (;;) {
+        await page.waitForTimeout(700);
+        const cur = await layoutOf(page);
+        if (cur.join('|') === prev.join('|')) return cur;
+        prev = cur;
+      }
+    };
+
+    await page.waitForLoadState('networkidle');
     for (const id of ['najdi', 'gazelle']) {
+      await setPalette(null);
+      const baseLayout = await stableLayout();
+      const basePrimary = await primary();
       await setPalette(id);
       expect(await primary()).not.toBe(basePrimary);
       expect(await layoutOf(page)).toEqual(baseLayout);
