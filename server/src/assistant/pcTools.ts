@@ -1432,7 +1432,7 @@ export async function executePcTool(
         /^(?:آخر|اخر)\s*(?:ملف|تنزيل|تحميل)/i.test(rawQuery);
 
       const rootsExpr = rootPath
-        ? `@('${rootPath.replace(/['‘’‚‛]/g, "''")}')`
+        ? `@('${rootPath.replace(/['‘’‚‛]/g, '$&$&')}')`
         : `@("$env:USERPROFILE\\Desktop","$env:USERPROFILE\\Downloads","$env:USERPROFILE\\Documents","$env:USERPROFILE\\Pictures","$env:USERPROFILE\\Videos")`;
 
       let psFilter = '';
@@ -1445,7 +1445,7 @@ export async function executePcTool(
       } else if (isLatestAny) {
         psFilter = `$true`;
       } else {
-        const safeQ = rawQuery.replace(/['‘’‚‛]/g, "''");
+        const safeQ = rawQuery.replace(/['‘’‚‛]/g, '$&$&');
         psFilter = `$_.Name -like '*${safeQ}*'`;
       }
 
@@ -2170,9 +2170,9 @@ export async function executePcTool(
       const query = String(args.query || '').trim();
       if (!query) return { ok: false, error: 'اسم الملف للبحث مطلوب' };
       const rootPath = typeof args.rootPath === 'string' && args.rootPath.trim() ? args.rootPath.trim() : '';
-      const safeQ = query.replace(/['‘’‚‛]/g, "''");
+      const safeQ = query.replace(/['‘’‚‛]/g, '$&$&');
       const rootsExpr = rootPath
-        ? `@('${rootPath.replace(/['‘’‚‛]/g, "''")}')`
+        ? `@('${rootPath.replace(/['‘’‚‛]/g, '$&$&')}')`
         : `@("$env:USERPROFILE\\Desktop","$env:USERPROFILE\\Downloads","$env:USERPROFILE\\Documents","$env:USERPROFILE\\Pictures","$env:USERPROFILE\\Videos")`;
       const psCmd = `$roots = ${rootsExpr} | Where-Object { Test-Path $_ }; $hits = @(); foreach ($r in $roots) { $hits += Get-ChildItem -Path $r -Recurse -ErrorAction SilentlyContinue -Filter '*${safeQ}*' | Select-Object -First 15 FullName, Name, Length, LastWriteTime }; $hits | Select-Object -First 25 | ConvertTo-Json -Compress`;
       return sendPcCmd(ctx, { kind: 'run_shell', shell: 'powershell', command: psCmd, timeoutMs: 15_000, commandId }, 18_000);

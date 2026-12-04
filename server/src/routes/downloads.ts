@@ -403,6 +403,10 @@ export function registerDownloadRoutes(
       }
       // Opening the file or saving outside the receive folder is PC control, not just file transfer.
       const canControl = dev.kind !== 'phone' || Boolean(onlineDesk.perm_control);
+      // Named folders (Desktop, التنزيلات...) stay allowed; a real path is control-only.
+      const isFolderPath = (f: string) => /[\\/:%~]|\.\./.test(f);
+      const destFolder =
+        body.destFolder && (canControl || !isFolderPath(body.destFolder)) ? body.destFolder : undefined;
 
       const cmdRes = await hub.executePcCommandOnDesktop(
         onlineDesk.id,
@@ -414,7 +418,7 @@ export function registerDownloadRoutes(
           offset: body.offset,
           b64: body.b64,
           eof: body.eof,
-          destFolder: canControl ? body.destFolder : undefined,
+          destFolder,
           openAfterSave: canControl ? body.openAfterSave : false,
         },
         30_000

@@ -367,6 +367,13 @@ export function registerCallRoutes(
   if (provider.name === 'mock') {
     const mock = provider as MockCallProvider;
 
+    // The dev console has no auth: keep it to LAN/Tailscale, never the public Cloudflare tunnel.
+    app.addHook('onRequest', async (req, reply) => {
+      if (req.url.startsWith('/dev/calls') && req.headers['cf-connecting-ip']) {
+        return reply.code(404).send({ error: 'المسار غير موجود' });
+      }
+    });
+
     app.get('/dev/calls/api', async () => {
       const recentJobs = db
         .prepare('SELECT id, kind, status, scheduled_at, message_text, attempt, created_at FROM call_jobs ORDER BY created_at DESC LIMIT 20')

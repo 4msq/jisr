@@ -362,6 +362,23 @@ describe('Voice Bidirectional File Transfer (PC <-> Phone)', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(sent[0]).toMatchObject({ kind: 'write_file_chunk', openAfterSave: false, destFolder: undefined });
+
+    const upload = (destFolder: string) =>
+      ctx.app.inject({
+        method: 'POST',
+        url: '/api/downloads/upload-to-pc',
+        headers: { authorization: `Bearer ${phoneToken}` },
+        payload: { uploadId: 'up_ctl_2', name: 'a.png', offset: 0, b64: '', eof: false, destFolder, openAfterSave: true },
+      });
+
+    // Named folder aliases still work without control permission
+    await upload('Desktop');
+    expect(sent[1]).toMatchObject({ destFolder: 'Desktop', openAfterSave: false });
+
+    // With control permission, both pass through
+    ctx.db.prepare('UPDATE pairings SET perm_control = 1 WHERE phone_id = ?').run(phoneId);
+    await upload('D:\\Work');
+    expect(sent[2]).toMatchObject({ destFolder: 'D:\\Work', openAfterSave: true });
   });
 
   it('hub strips a phone-supplied unrestricted flag before relaying pc.command to the desktop', async () => {

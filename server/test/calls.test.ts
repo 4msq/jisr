@@ -37,6 +37,9 @@ describe('M6 Call Scheduler, Idempotency, Quiet Hours, Kill Switch & Retries', (
       body: JSON.stringify({ e164: '+966500000001', country: 'SA' }),
     });
     const devApi = await (await fetch(`${baseUrl}/dev/calls/api`)).json() as { otps: Array<{ code: string }> };
+    // Requests through the public Cloudflare tunnel must not reach the unauthenticated dev console
+    const viaTunnel = await fetch(`${baseUrl}/dev/calls/api`, { headers: { 'cf-connecting-ip': '203.0.113.9' } });
+    expect(viaTunnel.status).toBe(404);
     await fetch(`${baseUrl}/api/calls/phone/otp/verify`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

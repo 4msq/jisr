@@ -143,7 +143,7 @@ function truncateText(text: string, maxChars = MAX_SHELL_OUTPUT_CHARS): string {
 }
 
 function psSingleQuote(s: string): string {
-  return `'${s.replace(/['‘’‚‛]/g, "''")}'`;
+  return `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`;
 }
 
 async function execPowerShell(
