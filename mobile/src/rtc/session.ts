@@ -61,6 +61,7 @@ export interface SessionCallbacks {
   onStats: (stats: ConnectionStatsSnapshot) => void;
   onProbeControl?: (msg: Extract<ControlDataChannelMessage, { t: 'probe' }>) => void;
   onFilesChannel?: (dc: RTCDataChannel) => void;
+  onAudioTrack?: (track: MediaStreamTrack) => void;
 }
 
 export class PhoneRtcSession {
@@ -305,6 +306,11 @@ export class PhoneRtcSession {
     };
 
     pc.ontrack = (ev) => {
+      // PC system sound is played separately; only video tracks map to monitors.
+      if (ev.track.kind === 'audio') {
+        this.cb.onAudioTrack?.(ev.track);
+        return;
+      }
       const mid = ev.transceiver.mid || String(this.rawTransceivers.length);
       const stream = ev.streams[0] ?? new MediaStream([ev.track]);
       this.rawTransceivers.push({ mid, stream, track: ev.track });

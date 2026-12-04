@@ -389,6 +389,26 @@ function wireFilesChannel(dc: RTCDataChannel) {
   };
 }
 
+// Sends the PC's system sound (Windows loopback) to the phone. Optional: the screen still streams if it fails.
+async function addSystemAudioTrack(peer: RTCPeerConnection) {
+  const sourceId = monitorsList.find((m) => m.capturerSourceId)?.capturerSourceId;
+  if (!sourceId) return;
+  try {
+    // Chromium only grants desktop audio together with a desktop video request.
+    const loopback = await navigator.mediaDevices.getUserMedia({
+      audio: { mandatory: { chromeMediaSource: 'desktop' } },
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 16, maxHeight: 16, maxFrameRate: 1 } },
+    } as unknown as MediaStreamConstraints);
+    for (const v of loopback.getVideoTracks()) v.stop();
+    const audioTrack = loopback.getAudioTracks()[0];
+    if (!audioTrack) return;
+    streams.push(loopback);
+    peer.addTransceiver(audioTrack, { direction: 'sendonly', streams: [new MediaStream([audioTrack])] });
+  } catch (err) {
+    console.warn('[rtc-host] system audio capture unavailable:', err);
+  }
+}
+
 async function startRtcSession(payload: StartPayload) {
   cleanup();
   currentSessionId = payload.sessionId;
@@ -506,6 +526,7 @@ async function startRtcSession(payload: StartPayload) {
             : 'لم يتم العثور على شاشة صالحة للبث على الكمبيوتر'
         );
       }
+      await addSystemAudioTrack(pc);
     }
 
     const offer = await pc.createOffer();

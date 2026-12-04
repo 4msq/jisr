@@ -16,11 +16,17 @@ export interface RtcManagerSnapshot {
     selfElevated: boolean;
   } | null;
   controlDenied: boolean;
+  /** The PC is sending its system sound. */
+  hasPcAudio: boolean;
+  pcAudioMuted: boolean;
 }
 
 class RtcSessionManager {
   private session: PhoneRtcSession | null = null;
   private listeners = new Set<() => void>();
+  private audioEl: HTMLAudioElement | null = null;
+  // Remembered across sessions so a muted phone stays muted next time.
+  private audioMutedPref = false;
   private snap: RtcManagerSnapshot = {
     desktopId: null,
     purpose: null,
@@ -31,7 +37,62 @@ class RtcSessionManager {
     stats: null,
     protectedState: null,
     controlDenied: false,
+    hasPcAudio: false,
+    pcAudioMuted: false,
   };
+
+  private setSnap(patch: Partial<RtcManagerSnapshot>) {
+    this.snap = { ...this.snap, ...patch };
+    this.notify();
+  }
+
+  private stopPcAudio() {
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.srcObject = null;
+      this.audioEl = null;
+    }
+  }
+
+  private playPcAudio(track: MediaStreamTrack) {
+    this.stopPcAudio();
+    const el = new Audio();
+    el.autoplay = true;
+    el.srcObject = new MediaStream([track]);
+    el.muted = this.audioMutedPref;
+    this.audioEl = el;
+    track.addEventListener('ended', () => {
+      if (this.audioEl === el) {
+        this.stopPcAudio();
+        this.setSnap({ hasPcAudio: false });
+      }
+    });
+    this.setSnap({ hasPcAudio: true, pcAudioMuted: el.muted });
+    el.play().catch(() => {
+      // Autoplay blocked (iOS without a recent tap): show as muted; tapping unmute starts it.
+      if (this.audioEl === el) {
+        el.muted = true;
+        this.setSnap({ pcAudioMuted: true });
+      }
+    });
+  }
+
+  /** Must be called from a tap so iOS allows playback when unmuting. */
+  setPcAudioMuted(muted: boolean) {
+    this.audioMutedPref = muted;
+    const el = this.audioEl;
+    if (!el) return;
+    el.muted = muted;
+    this.setSnap({ pcAudioMuted: muted });
+    if (!muted) {
+      el.play().catch(() => {
+        if (this.audioEl === el) {
+          el.muted = true;
+          this.setSnap({ pcAudioMuted: true });
+        }
+      });
+    }
+  }
 
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -50,7 +111,9 @@ class RtcSessionManager {
     return this.session;
   }
 
-  async start(desktop: PairedDeviceDto, purpose: 'desktop' | 'files') {
+  /** `pcAudio: false` keeps the PC's sound silent (the voice assistant call shows the screen only). */
+  async start(desktop: PairedDeviceDto, purpose: 'desktop' | 'files', opts: { pcAudio?: boolean } = {}) {
+    const pcAudio = opts.pcAudio !== false;
     if (purpose === 'desktop' && !desktop.permissions.view) {
       this.snap = {
         ...this.snap,
@@ -74,6 +137,7 @@ class RtcSessionManager {
       return;
     }
     this.session?.dispose();
+    this.stopPcAudio();
     this.snap = {
       desktopId: desktop.deviceId,
       purpose,
@@ -84,6 +148,8 @@ class RtcSessionManager {
       stats: null,
       protectedState: null,
       controlDenied: !desktop.permissions.control,
+      hasPcAudio: false,
+      pcAudioMuted: this.audioMutedPref,
     };
     this.notify();
 
@@ -96,6 +162,8 @@ class RtcSessionManager {
         };
         if (phase === 'ended' || phase === 'failed') {
           this.session = null;
+          this.stopPcAudio();
+          this.snap = { ...this.snap, hasPcAudio: false };
         }
         this.notify();
       },
@@ -125,6 +193,9 @@ class RtcSessionManager {
       onFilesChannel: (dc) => {
         fileTransferEngine.attachChannel(dc);
       },
+      onAudioTrack: (track) => {
+        if (this.session === sess && pcAudio) this.playPcAudio(track);
+      },
     });
 
     this.session = sess;
@@ -132,6 +203,8 @@ class RtcSessionManager {
   }
 
   stopByUser() {
+    this.stopPcAudio();
+    this.snap = { ...this.snap, hasPcAudio: false };
     if (this.session) {
       this.session.stopByUser();
       this.session = null;

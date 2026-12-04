@@ -20,6 +20,8 @@ import {
   RefreshCw,
   ShieldAlert,
   Sparkles,
+  Volume2,
+  VolumeX,
   ZoomOut,
 } from 'lucide-react';
 import type { PairedDeviceDto, QualityMode, ViewMode } from '@jisr/shared';
@@ -622,6 +624,19 @@ export const ComputerPage: React.FC = () => {
                 <Keyboard size={14} />
               </button>
 
+              {snap.hasPcAudio && (
+                <button
+                  type="button"
+                  className={`fs-pill-btn ${snap.pcAudioMuted ? '' : 'is-primary'}`}
+                  aria-pressed={!snap.pcAudioMuted}
+                  aria-label={snap.pcAudioMuted ? 'تشغيل صوت الكمبيوتر' : 'كتم صوت الكمبيوتر'}
+                  data-testid="fs-pc-audio-btn"
+                  onClick={() => rtcSessionManager.setPcAudioMuted(!snap.pcAudioMuted)}
+                >
+                  {snap.pcAudioMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+              )}
+
               <button
                 type="button"
                 className={`fs-pill-btn ${assistantOpen ? 'is-primary' : ''}`}
@@ -840,6 +855,19 @@ export const ComputerPage: React.FC = () => {
                   <Eye size={15} />
                   <span>مشاهدة فقط</span>
                 </button>
+
+                {snap.hasPcAudio && (
+                  <button
+                    type="button"
+                    aria-pressed={!snap.pcAudioMuted}
+                    className={`btn btn-sm ${snap.pcAudioMuted ? 'btn-secondary' : 'btn-primary'}`}
+                    data-testid="pc-audio-btn"
+                    onClick={() => rtcSessionManager.setPcAudioMuted(!snap.pcAudioMuted)}
+                  >
+                    {snap.pcAudioMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                    <span>{snap.pcAudioMuted ? 'الصوت مكتوم' : 'صوت الكمبيوتر'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

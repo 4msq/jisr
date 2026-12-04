@@ -672,8 +672,9 @@ function queuePushFiles(phoneId: string, filePaths: string[]) {
 }
 
 app.whenReady().then(async () => {
-  fs.rmSync(PREVIEW_DIR, { recursive: true, force: true }); // drop preview copies left from last run
   if (!hasSingleInstanceLock) return;
+  // After the lock check: a second launch must not delete the running app's open previews.
+  fs.rmSync(PREVIEW_DIR, { recursive: true, force: true }); // drop preview copies left from last run
   warmPsWorker.warmUp();
   try {
     session.defaultSession.setPermissionRequestHandler((wc, _permission, callback) => {

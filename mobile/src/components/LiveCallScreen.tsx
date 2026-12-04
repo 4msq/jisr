@@ -156,7 +156,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
           const cur = rtcSessionManager.getSnapshot();
           if (cur.purpose !== 'desktop' || (cur.phase !== 'connected' && cur.phase !== 'connecting' && cur.phase !== 'requesting')) {
             startedRtcHereRef.current = true;
-            void rtcSessionManager.start(online, 'desktop');
+            void rtcSessionManager.start(online, 'desktop', { pcAudio: false });
           }
         }
       } catch {
@@ -843,7 +843,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
       const cur = rtcSessionManager.getSnapshot();
       if (cur.purpose !== 'desktop' || (cur.phase !== 'connected' && cur.phase !== 'connecting' && cur.phase !== 'requesting')) {
         startedRtcHereRef.current = true;
-        void rtcSessionManager.start(pcDesktop, 'desktop');
+        void rtcSessionManager.start(pcDesktop, 'desktop', { pcAudio: false });
       }
     }
   };
@@ -994,7 +994,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
                       className="btn btn-primary btn-sm"
                       onClick={() => {
                         startedRtcHereRef.current = true;
-                        void rtcSessionManager.start(pcDesktop, 'desktop');
+                        void rtcSessionManager.start(pcDesktop, 'desktop', { pcAudio: false });
                       }}
                     >
                       إعادة فتح الشاشة
