@@ -4,6 +4,8 @@ import {
   Brain,
   Check,
   Ear,
+  Eye,
+  EyeOff,
   Mic,
   MicOff,
   PhoneCall,
@@ -178,6 +180,7 @@ export const DesktopLiveVoice: React.FC<{
   const [phase, setPhase] = useState<CallPhase>('idle');
   const [voice, setVoice] = useState<string>('Orus');
   const [smartMode, setSmartMode] = useState<'deep' | 'fast'>('fast');
+  const [screenVisionOn, setScreenVisionOn] = useState<boolean>(false);
   const [muted, setMuted] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [modelName, setModelName] = useState('');
@@ -210,6 +213,34 @@ export const DesktopLiveVoice: React.FC<{
   const wsRef = useRef<WebSocket | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
+  // Live Vision Co-Pilot on Desktop: stream lightweight screen frames every 3s while screenVisionOn is active
+  useEffect(() => {
+    if (!screenVisionOn || phase === 'idle') return;
+    let cancelled = false;
+    const captureAndSend = async () => {
+      if (cancelled || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+      try {
+        const bridge = (window as unknown as {
+          jisrDesktop?: { captureScreenFrame?: () => Promise<{ ok: boolean; mimeType?: string; data?: string }> };
+        }).jisrDesktop;
+        const frame = await bridge?.captureScreenFrame?.();
+        if (!cancelled && frame?.ok && frame.data && wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({ type: 'screen_frame', mimeType: frame.mimeType || 'image/jpeg', data: frame.data })
+          );
+        }
+      } catch {
+        // ignore transient capture error
+      }
+    };
+    void captureAndSend();
+    const timer = window.setInterval(() => void captureAndSend(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [screenVisionOn, phase]);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const nextPlayTimeRef = useRef<number>(0);
@@ -668,16 +699,16 @@ export const DesktopLiveVoice: React.FC<{
             return;
           }
 
-          const startThresh = Math.max(0.018, noiseFloor * 2.3);
-          const holdThresh = Math.max(0.011, noiseFloor * 1.5);
+          const startThresh = Math.max(0.014, noiseFloor * 2.1);
+          const holdThresh = Math.max(0.009, noiseFloor * 1.4);
 
           if (!speaking) {
             preRoll.push(pcm16);
             if (preRoll.length > maxPreRollChunks) preRoll.shift();
 
-            if (rms > startThresh && !checkingInFlight && now - lastCheckEndMs >= 850) {
+            if (rms > startThresh && !checkingInFlight && now - lastCheckEndMs >= 700) {
               consecutiveLoudFrames++;
-              // Require 2 consecutive loud frames (~85ms) to ignore sharp clicks while catching normal relaxed speech
+              // Require 2 consecutive loud frames (~80ms) to ignore sharp clicks while reliably capturing normal "جسر" / "يا جسر"
               if (consecutiveLoudFrames >= 2) {
                 speaking = true;
                 speechStartMs = now;
@@ -690,7 +721,7 @@ export const DesktopLiveVoice: React.FC<{
             } else {
               consecutiveLoudFrames = 0;
               // Smoothly adapt ambient room noise floor during non-speech
-              noiseFloor = Math.max(0.002, Math.min(0.028, noiseFloor * 0.96 + rms * 0.04));
+              noiseFloor = Math.max(0.002, Math.min(0.025, noiseFloor * 0.96 + rms * 0.04));
             }
           } else {
             speechChunks.push(pcm16);
@@ -701,7 +732,7 @@ export const DesktopLiveVoice: React.FC<{
             }
             const elapsedSpeech = now - speechStartMs;
             const silenceMs = now - lastLoudMs;
-            if (silenceMs >= 480 || elapsedSpeech >= 3400) {
+            if (silenceMs >= 420 || elapsedSpeech >= 3400) {
               speaking = false;
               const captured = speechChunks;
               const capturedVoiced = voicedFrames;
@@ -709,11 +740,11 @@ export const DesktopLiveVoice: React.FC<{
               speechChunks = [];
               voicedFrames = 0;
               peakRms = 0;
-              // Require real speech (>= 220ms, >= 4 voiced frames, clear peak above ambient floor)
+              // Capture even short crisp "جسر" (~180ms+, >= 3 voiced frames) reliably at normal speaking volume
               if (
-                elapsedSpeech >= 220 &&
-                capturedVoiced >= 4 &&
-                capturedPeak >= Math.max(0.022, noiseFloor * 2.6)
+                elapsedSpeech >= 180 &&
+                capturedVoiced >= 3 &&
+                capturedPeak >= Math.max(0.018, noiseFloor * 2.3)
               ) {
                 void flushUtterance(captured);
               }
@@ -1006,6 +1037,16 @@ export const DesktopLiveVoice: React.FC<{
               <span>{strictVocative ? 'صيغة: «يا جسر» فقط' : 'صيغة: يا جسر / جسر'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            className={`btn ${screenVisionOn ? 'primary' : ''}`}
+            onClick={() => setScreenVisionOn((v) => !v)}
+            title="وضع ساعدني وأنت تشوف شاشتي — يرسل لقطة حية من شاشتك لجسر كل 3 ثوانٍ"
+          >
+            {screenVisionOn ? <Eye size={15} /> : <EyeOff size={15} />}
+            <span>{screenVisionOn ? 'يرى شاشتك (مباشر)' : 'شوف شاشتي'}</span>
+          </button>
 
           <button
             type="button"

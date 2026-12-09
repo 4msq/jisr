@@ -6,7 +6,9 @@ import { makeAuthPreHandler } from '../auth.js';
 import { newId } from '../crypto.js';
 import type { WsHub } from '../ws/hub.js';
 import type { PushService } from '../push.js';
+import type { ServerConfig } from '../config.js';
 import { upsertGuardSettings } from './guard.js';
+import { evaluateSmartTriggersForAlert } from './triggers.js';
 
 interface RawAlertRow {
   id: string;
@@ -74,7 +76,13 @@ const emitAlertSchema = z.object({
     .optional(),
 });
 
-export function registerAlertRoutes(app: FastifyInstance, db: Db, hub: WsHub, push: PushService) {
+export function registerAlertRoutes(
+  app: FastifyInstance,
+  db: Db,
+  hub: WsHub,
+  push: PushService,
+  config?: ServerConfig
+) {
   const requireAccount = makeAuthPreHandler(db, true);
   const requireDevice = makeAuthPreHandler(db, false);
 
@@ -158,6 +166,7 @@ export function registerAlertRoutes(app: FastifyInstance, db: Db, hub: WsHub, pu
     };
 
     hub.sendToAccountPhones(accountId, { type: 'pc.alert', alert });
+    void evaluateSmartTriggersForAlert({ db, hub, push, config, accountId, alert }).catch(() => {});
     void push
       .sendToAccountPhones(accountId, {
         title: `جسر · ${alert.title}`,

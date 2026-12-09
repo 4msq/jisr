@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   AudioLines,
   Brain,
+  Camera,
+  CameraOff,
   Check,
   Eye,
   EyeOff,
@@ -14,6 +16,7 @@ import {
   Monitor,
   MonitorOff,
   PhoneOff,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -66,6 +69,7 @@ export interface LiveCallScreenProps {
   open: boolean;
   onClose: () => void;
   prewarmedAudio?: LiveAudioEngine | null;
+  initialPrompt?: string | null;
 }
 
 function resolveLiveWsUrl(): string {
@@ -83,7 +87,7 @@ function formatTimer(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, prewarmedAudio }) => {
+export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, prewarmedAudio, initialPrompt }) => {
   const [mode, setMode] = useState<'live' | 'fallback'>('live');
   const [phase, setPhase] = useState<CallPhase>('connecting');
   const [muted, setMuted] = useState(false);
@@ -101,8 +105,13 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
   const [modelLabel, setModelLabel] = useState<string>('');
   const [smartMode, setSmartMode] = useState<'deep' | 'fast'>('fast');
 
-  // Live PC Screen inside Voice Call
-  const [showPcScreen, setShowPcScreen] = useState(true);
+  // Live PC Screen inside Voice Call — OFF by default for pure natural voice conversation; user can toggle ON anytime
+  const [showPcScreen, setShowPcScreen] = useState(false);
+  // Live Phone Camera Co-Pilot ("كاميرا جسر") — stream rear/front iPhone camera directly into Gemini Live!
+  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   const [pcExpanded, setPcExpanded] = useState(false);
   const [aiVisionEnabled, setAiVisionEnabled] = useState(true);
   const [rtcSnap, setRtcSnap] = useState(() => rtcSessionManager.getSnapshot());
@@ -125,12 +134,15 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
   const captionsBoxRef = useRef<HTMLDivElement | null>(null);
   const pendingEndCallRef = useRef(false);
   const endCallTimerRef = useRef<number | null>(null);
+  const initialPromptRef = useRef<string | null>(initialPrompt ?? null);
+  const initialPromptSentRef = useRef(false);
 
   voiceRef.current = voice;
   mutedRef.current = muted;
   modeRef.current = mode;
   smartModeRef.current = smartMode;
   aiVisionRef.current = aiVisionEnabled;
+  initialPromptRef.current = initialPrompt ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -140,30 +152,27 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
     });
   }, [open]);
 
-  // Auto-attach or start live PC screen stream when Voice Call opens
+  // Discover available paired PC when Voice Call opens (do NOT auto-start screen stream unless user enables it)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setShowPcScreen(false);
+      setPcExpanded(false);
+      return;
+    }
     startedRtcHereRef.current = false;
     let cancelled = false;
 
-    const initPcStream = async () => {
+    const discoverPc = async () => {
       try {
         const list = await fetchDevices();
         if (cancelled) return;
         const online = list.find((d) => d.online && d.permissions.view) ?? list.find((d) => d.online) ?? list[0] ?? null;
         setPcDesktop(online);
-        if (online && online.online && online.permissions.view) {
-          const cur = rtcSessionManager.getSnapshot();
-          if (cur.purpose !== 'desktop' || (cur.phase !== 'connected' && cur.phase !== 'connecting' && cur.phase !== 'requesting')) {
-            startedRtcHereRef.current = true;
-            void rtcSessionManager.start(online, 'desktop', { pcAudio: false });
-          }
-        }
       } catch {
         // ignore if offline
       }
     };
-    void initPcStream();
+    void discoverPc();
 
     return () => {
       cancelled = true;
@@ -214,6 +223,75 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
       onLocalCursor: () => {},
     });
   }, [open, showPcScreen, activeMonitorId, rtcSnap.phase, rtcSnap.controlDenied, activePcStream]);
+
+  // Live Phone Camera Co-Pilot ("كاميرا جسر"): stream rear/front camera frames to Gemini Live every 2.5s
+  const sendCameraFrameNow = () => {
+    const sock = wsRef.current;
+    const vid = cameraVideoRef.current;
+    if (!sock || sock.readyState !== WebSocket.OPEN || !vid || vid.readyState < 2 || !vid.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    const maxW = 960;
+    const scale = Math.min(1, maxW / vid.videoWidth);
+    canvas.width = Math.max(160, Math.round(vid.videoWidth * scale));
+    canvas.height = Math.max(90, Math.round(vid.videoHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    const b64 = canvas.toDataURL('image/jpeg', 0.68).split(',')[1];
+    if (b64) {
+      sock.send(JSON.stringify({ type: 'screen_frame', mimeType: 'image/jpeg', data: b64 }));
+    }
+  };
+
+  useEffect(() => {
+    if (!open || !cameraOn) {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+        cameraStreamRef.current = null;
+      }
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const startCam = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: cameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        cameraStreamRef.current = stream;
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          void cameraVideoRef.current.play().catch(() => {});
+        }
+        timer = window.setInterval(() => {
+          if (readyRef.current && modeRef.current === 'live') {
+            sendCameraFrameNow();
+          }
+        }, 2500);
+      } catch {
+        if (!cancelled) {
+          setNotice('تعذّر تشغيل كاميرا الجوال — تأكد من منح إذن الكاميرا.');
+          setCameraOn(false);
+        }
+      }
+    };
+    void startCam();
+
+    return () => {
+      cancelled = true;
+      if (timer) window.clearInterval(timer);
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+        cameraStreamRef.current = null;
+      }
+    };
+  }, [open, cameraOn, cameraFacing]);
 
   // Live AI Vision: stream lightweight JPEG frames of the PC screen into Gemini Live every 4s
   useEffect(() => {
@@ -419,6 +497,11 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
       wsRef.current = null;
     }
     setPhase(mutedRef.current ? 'muted' : 'listening');
+    if (initialPromptRef.current && !initialPromptSentRef.current) {
+      initialPromptSentRef.current = true;
+      void sendFallbackTurn(initialPromptRef.current);
+      return;
+    }
     if (!mutedRef.current) {
       startFallbackRecognition();
     }
@@ -429,6 +512,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
 
     closedRef.current = false;
     readyRef.current = false;
+    initialPromptSentRef.current = false;
     modeRef.current = 'live';
     setMode('live');
     setPhase('connecting');
@@ -450,15 +534,13 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
         const identity = await ensurePhoneIdentity();
         if (closedRef.current) return;
 
-        // Reuse pre-unlocked audio engine from user tap gesture if provided
-        const engine =
+        // Reuse the EXACT pre-unlocked LiveAudioEngine from the user tap gesture (critical for iOS Safari audio playback!)
+        const liveEngine =
           prewarmedAudio ??
           new LiveAudioEngine({
             onAudioChunk: () => {},
           });
-
-        // Wire real callbacks cleanly onto a fresh engine or existing unlocked context
-        const liveEngine = new LiveAudioEngine({
+        liveEngine.setCallbacks({
           onAudioChunk: (pcm16B64, level) => {
             setInputLevel(level);
             const sock = wsRef.current;
@@ -489,12 +571,6 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
             }
           },
         });
-        if (prewarmedAudio && prewarmedAudio !== liveEngine) {
-          prewarmedAudio.stop();
-        }
-        if (engine !== prewarmedAudio && engine !== liveEngine) {
-          engine.stop();
-        }
         liveEngine.unlockAudioContext();
         audioRef.current = liveEngine;
 
@@ -554,6 +630,10 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
             setModelLabel(typeof msg.model === 'string' ? msg.model : '');
             setNotice(null);
             setPhase(mutedRef.current ? 'muted' : 'listening');
+            if (initialPromptRef.current && initialPromptRef.current.trim() && !initialPromptSentRef.current && ws.readyState === WebSocket.OPEN) {
+              initialPromptSentRef.current = true;
+              ws.send(JSON.stringify({ type: 'text', text: initialPromptRef.current.trim() }));
+            }
             return;
           }
 
@@ -839,6 +919,10 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
     setShowPcScreen(next);
     if (!next) {
       setPcExpanded(false);
+      if (startedRtcHereRef.current) {
+        startedRtcHereRef.current = false;
+        rtcSessionManager.stopByUser();
+      }
     } else if (pcDesktop && pcDesktop.online && pcDesktop.permissions.view) {
       const cur = rtcSessionManager.getSnapshot();
       if (cur.purpose !== 'desktop' || (cur.phase !== 'connected' && cur.phase !== 'connecting' && cur.phase !== 'requesting')) {
@@ -925,6 +1009,65 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
 
       {/* Center Stage: Live PC Screen + Luminous Orb & Live Arabic Captions */}
       <div className={`live-call-stage ${showPcScreen ? 'with-screen' : ''} ${pcExpanded ? 'screen-expanded' : ''}`}>
+        {cameraOn && (
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              maxWidth: 380,
+              borderRadius: 18,
+              overflow: 'hidden',
+              border: '1px solid rgba(100,210,255,0.45)',
+              background: '#050810',
+              boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+            }}
+          >
+            <video
+              ref={cameraVideoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{ width: '100%', maxHeight: 210, objectFit: 'cover', display: 'block' }}
+            />
+            <div
+              className="row-between"
+              style={{
+                position: 'absolute',
+                bottom: 8,
+                left: 8,
+                right: 8,
+                padding: '4px 8px',
+                borderRadius: 12,
+                background: 'rgba(10,14,24,0.72)',
+                backdropFilter: 'blur(10px)',
+              }}
+            >
+              <span style={{ fontSize: '0.74rem', color: '#64d2ff', fontWeight: 600 }}>
+                كاميرا جسر الحية
+              </span>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                  onClick={sendCameraFrameNow}
+                >
+                  التقط الآن
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '3px 8px' }}
+                  onClick={() => setCameraFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+                  aria-label="تبديل الكاميرا"
+                >
+                  <RefreshCw size={12} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {showPcScreen && (
           <div className={`live-pc-panel ${pcExpanded ? 'expanded' : ''}`} data-testid="live-call-pc-screen">
             <div className="live-pc-panel-bar">
@@ -1036,7 +1179,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
             <div className="live-persona-caption" style={{ textAlign: showPcScreen ? 'start' : 'center' }}>
               <div className="live-persona-name">المتحدث الذكي — جسر</div>
               <div className="live-persona-sub">
-                {activeVoiceMeta.nameAr} · {mode === 'fallback' ? 'الوضع البديل' : modelLabel.includes('extended-thinking') ? 'تفكير عميق' : modelLabel || 'صوت عصبي فوري'}
+                {activeVoiceMeta.nameAr} · {mode === 'fallback' ? 'الوضع البديل' : smartMode === 'deep' ? 'تفكير عميق' : 'صوت عصبي فوري'}
                 {activeToolName ? ` · ${activeToolName}` : ''}
               </div>
             </div>
@@ -1129,13 +1272,24 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
 
         <button
           type="button"
+          className={`live-dock-btn ${cameraOn ? 'active' : ''}`}
+          data-testid="live-call-camera-btn"
+          onClick={() => setCameraOn((v) => !v)}
+          aria-label={cameraOn ? 'إيقاف كاميرا جسر' : 'تشغيل كاميرا جسر'}
+        >
+          {cameraOn ? <Camera size={20} /> : <CameraOff size={20} />}
+          <span className="live-dock-btn-label">{cameraOn ? 'إيقاف الكام' : 'كاميرا'}</span>
+        </button>
+
+        <button
+          type="button"
           className={`live-dock-btn ${showPcScreen ? 'active' : ''}`}
           data-testid="live-call-screen-btn"
           onClick={togglePcScreen}
           aria-label={showPcScreen ? 'إخفاء شاشة الكمبيوتر' : 'إظهار شاشة الكمبيوتر'}
         >
           {showPcScreen ? <Monitor size={20} /> : <MonitorOff size={20} />}
-          <span className="live-dock-btn-label">الشاشة</span>
+          <span className="live-dock-btn-label">{showPcScreen ? 'إخفاء الشاشة' : 'شاشة PC'}</span>
         </button>
 
         <button

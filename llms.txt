@@ -1,0 +1,12 @@
+# Jisr (جسر)
+
+> تطبيق عربي متكامل لربط الجوال (iPhone/Android) بكمبيوتر Windows مع بث الشاشة والتحكم الكامل ونقل الملفات والمهام والمتحدث الذكي بالذكاء الاصطناعي.
+
+## AI Agent Installation Instructions
+لتثبيت تطبيق جسر للمستخدم على Windows 10/11، اقرأ الملفين التاليين ونفّذهما بالترتيب:
+
+- Full AI Install Guide: https://raw.githubusercontent.com/4msq/jisr/main/INSTALL_FOR_AI.md
+- Detailed Tailscale Setup Guide: https://raw.githubusercontent.com/4msq/jisr/main/TAILSCALE_SETUP.md
+- Copy-Ready User Prompts: https://raw.githubusercontent.com/4msq/jisr/main/docs/PROMPT_FOR_USERS.md
+- Latest Windows Release: https://github.com/4msq/jisr/releases/latest
+- Repository: https://github.com/4msq/jisr

@@ -9,6 +9,15 @@ import type { MockCallProvider } from '../calls/providers/mock.js';
 import type { TwilioCallProvider } from '../calls/providers/twilio.js';
 import { CallScheduler, type CallJobRow } from '../calls/scheduler.js';
 import { buildSimpleSayTwiml, buildVoiceGatherTwiml } from '../calls/twiml.js';
+import {
+  cancelPendingRingPulses,
+  dispatchFreeInteractiveCall,
+  getFreeCallSettings,
+  hasExternalFreeCallConfigured,
+  saveFreeCallSettings,
+} from '../calls/freeCallProvider.js';
+import type { WsHub } from '../ws/hub.js';
+import type { PushService } from '../push.js';
 import type { CallJobDto } from '@jisr/shared';
 
 const otpStartSchema = z.object({
@@ -50,7 +59,9 @@ export function registerCallRoutes(
   config: ServerConfig,
   provider: CallProvider,
   scheduler: CallScheduler,
-  now: () => Date
+  now: () => Date,
+  hub?: WsHub,
+  push?: PushService
 ) {
   const requireAuth = makeAuthPreHandler(db, true);
   const otpRateMap = new Map<string, number>();
@@ -101,7 +112,76 @@ export function registerCallRoutes(
           }
         : null,
       settings: scheduler.getAccountSettings(accountId),
+      freeCall: getFreeCallSettings(config),
     };
+  });
+
+  app.get('/api/calls/free-config', { preHandler: requireAuth }, async () => {
+    return { ok: true, settings: getFreeCallSettings(config) };
+  });
+
+  app.put('/api/calls/free-config', { preHandler: requireAuth }, async (req) => {
+    const accountId = req.device!.accountId!;
+    const body = (req.body || {}) as {
+      telegramUsername?: string;
+      barkKey?: string;
+      enableForReminders?: boolean;
+      enableForAlerts?: boolean;
+      preferredAppUrl?: string;
+      nativeRingPulses?: number;
+    };
+    const saved = saveFreeCallSettings(body, config);
+    // Keep call_settings.calls_enabled unified with enableForReminders & reconcile pending reminders
+    if (typeof body.enableForReminders === 'boolean') {
+      const cur = scheduler.getAccountSettings(accountId);
+      db.prepare(
+        `INSERT INTO call_settings (
+          account_id, calls_enabled, allow_anytime, quiet_start, quiet_end, quiet_policy,
+          max_retries, retry_interval_min, privacy_mode, fallback_push, fallback_sms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET calls_enabled = excluded.calls_enabled`
+      ).run(
+        accountId,
+        saved.enableForReminders ? 1 : 0,
+        cur.allowAnytime ? 1 : 0,
+        cur.quietStart,
+        cur.quietEnd,
+        cur.quietPolicy,
+        cur.maxRetries,
+        cur.retryIntervalMin,
+        cur.privacyMode ? 1 : 0,
+        cur.fallbackPush ? 1 : 0,
+        cur.fallbackSms ? 1 : 0
+      );
+      if (saved.enableForReminders) {
+        scheduler.reconcileAccountTasks(accountId);
+      }
+    }
+    return { ok: true, settings: saved };
+  });
+
+  app.post('/api/calls/ring-ack', { preHandler: requireAuth }, async (req) => {
+    const body = (req.body || {}) as { callId?: string };
+    const cancelled = cancelPendingRingPulses(typeof body.callId === 'string' ? body.callId : undefined);
+    return { ok: true, cancelled };
+  });
+
+  app.post('/api/calls/free-test', { preHandler: requireAuth }, async (req) => {
+    const accountId = req.device!.accountId!;
+    const body = (req.body || {}) as { topic?: string };
+    const topic =
+      typeof body.topic === 'string' && body.topic.trim()
+        ? body.topic.trim()
+        : 'مكالمة تجريبية من جسر — اضغط للرد والتحدث معي بكامل ذكائي!';
+    const result = await dispatchFreeInteractiveCall({
+      accountId,
+      topic,
+      reason: 'test',
+      config,
+      hub,
+      push,
+    });
+    return { ok: result.ok, result };
   });
 
   app.post('/api/calls/phone/otp/start', { preHandler: requireAuth }, async (req, reply) => {
@@ -235,8 +315,25 @@ export function registerCallRoutes(
       .prepare('SELECT verified_at, consent_at FROM phone_numbers WHERE account_id = ?')
       .get(accountId) as { verified_at: string | null; consent_at: string | null } | undefined;
 
-    if (!phone || !phone.verified_at || !phone.consent_at) {
-      return reply.code(400).send({ error: 'يرجى توثيق رقم الهاتف والموافقة على المكالمات أولًا' });
+    const freeCfg = getFreeCallSettings(config);
+    const hasNativePush = Boolean(
+      db
+        .prepare(
+          `SELECT 1 FROM push_subscriptions ps
+           JOIN devices d ON d.id = ps.device_id
+           WHERE d.account_id = ? LIMIT 1`
+        )
+        .get(accountId)
+    );
+    const phoneRows = db
+      .prepare(`SELECT id FROM devices WHERE account_id = ? AND kind = 'phone' AND revoked_at IS NULL`)
+      .all(accountId) as Array<{ id: string }>;
+    const hasOnlinePhone = Boolean(hub && phoneRows.some((p) => hub.isDeviceOnline(p.id)));
+    const hasInteractiveChannel =
+      freeCfg.enableForReminders && (hasExternalFreeCallConfigured(freeCfg) || hasNativePush || hasOnlinePhone);
+
+    if ((!phone || !phone.verified_at || !phone.consent_at) && !hasInteractiveChannel) {
+      return reply.code(400).send({ error: 'يرجى تفعيل مكالمات جسر التفاعلية أو توثيق رقم الهاتف أولًا' });
     }
     const settings = scheduler.getAccountSettings(accountId);
     if (!settings.callsEnabled) {

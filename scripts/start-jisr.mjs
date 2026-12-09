@@ -14,6 +14,7 @@ const useLanOnly = args.has('--lan');
 const verifyOnly = args.has('--verify-only');
 const serverOnly = args.has('--server-only');
 const startBackground = args.has('--background') || args.has('--hidden');
+const keepServerAlive = !verifyOnly && !serverOnly;
 const port = Number(process.env.PORT || 3456);
 
 const children = [];
@@ -183,10 +184,13 @@ function startCloudflareTunnel() {
       {
         cwd: REPO_ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
+        detached: keepServerAlive,
         windowsHide: true,
       }
     );
-    children.push(child);
+    if (!keepServerAlive) {
+      children.push(child);
+    }
 
     const timer = setTimeout(() => {
       if (!resolved) {
@@ -201,6 +205,11 @@ function startCloudflareTunnel() {
       if (m && !resolved) {
         resolved = true;
         clearTimeout(timer);
+        if (keepServerAlive) {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          child.unref();
+        }
         resolve({ url: m[0], child });
       }
     };
@@ -293,10 +302,15 @@ async function main() {
     serverChild = spawn(process.execPath, [path.join(REPO_ROOT, 'server', 'dist', 'index.mjs')], {
       cwd: REPO_ROOT,
       env: serverEnv,
-      stdio: verifyOnly || serverOnly ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      stdio: keepServerAlive ? 'ignore' : verifyOnly || serverOnly ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      detached: keepServerAlive,
       windowsHide: true,
     });
-    children.push(serverChild);
+    if (keepServerAlive) {
+      serverChild.unref();
+    } else {
+      children.push(serverChild);
+    }
 
     await waitForHealth(`${localServerBase}/api/health`, selfSigned, 15_000);
   }
@@ -336,25 +350,44 @@ async function main() {
     ...(selfSigned ? { NODE_TLS_REJECT_UNAUTHORIZED: '0' } : {}),
   };
 
-  let desktopChild;
-  if (fs.existsSync(electronExe)) {
-    desktopChild = spawn(electronExe, electronArgs, {
-      cwd: REPO_ROOT,
-      env: desktopEnv,
-      stdio: 'inherit',
-      windowsHide: false,
+  const spawnDesktop = () => {
+    let child;
+    if (fs.existsSync(electronExe)) {
+      child = spawn(electronExe, electronArgs, {
+        cwd: REPO_ROOT,
+        env: desktopEnv,
+        stdio: 'inherit',
+        windowsHide: startBackground,
+      });
+    } else {
+      const electronCmd = path.join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
+      child = spawn(electronCmd, electronArgs, {
+        cwd: REPO_ROOT,
+        env: desktopEnv,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+        windowsHide: startBackground,
+      });
+    }
+    children.push(child);
+    child.on('exit', () => {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      if (shuttingDown) return;
+      if (startBackground) {
+        // In silent background mode, keep the server alive and auto-revive the hidden PC agent!
+        setTimeout(() => {
+          if (!shuttingDown) spawnDesktop();
+        }, 3000);
+      } else {
+        // Closing/quitting the Desktop UI NEVER kills the detached background server or phone link!
+        process.exit(0);
+      }
     });
-  } else {
-    const electronCmd = path.join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
-    desktopChild = spawn(electronCmd, electronArgs, {
-      cwd: REPO_ROOT,
-      env: desktopEnv,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-      windowsHide: false,
-    });
-  }
-  children.push(desktopChild);
+    return child;
+  };
+
+  spawnDesktop();
 
   console.log('');
   console.log('====================================================');
@@ -365,15 +398,14 @@ async function main() {
   console.log('====================================================');
   console.log('');
 
-  desktopChild.on('exit', () => {
-    shutdown(0);
-  });
-  serverChild?.on('exit', (code) => {
-    if (!shuttingDown) {
-      console.error(`توقف الخادم برمز ${code}`);
-      shutdown(code || 1);
-    }
-  });
+  if (!keepServerAlive) {
+    serverChild?.on('exit', (code) => {
+      if (!shuttingDown) {
+        console.error(`توقف الخادم برمز ${code}`);
+        shutdown(code || 1);
+      }
+    });
+  }
 }
 
 main().catch((err) => {

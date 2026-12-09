@@ -1,20 +1,24 @@
 {
   "name": "@jisr/desktop",
   "version": "0.1.0",
+  "description": "جسر — عميل ويندوز لربط الجوال بالكمبيوتر الشخصي مع التحكم والمكالمات والمساعد الذكي",
+  "author": "4msq",
   "private": true,
   "type": "module",
   "main": "dist/main/index.cjs",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "start": "npm.cmd run build && electron .",
-    "build:main": "esbuild src/main/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main/index.cjs --external:electron && esbuild src/main/preload.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main/preload.cjs --external:electron",
+    "build:main": "esbuild src/main/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main/index.cjs --external:electron --external:electron-updater && esbuild src/main/preload.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main/preload.cjs --external:electron",
     "build:renderer": "vite build",
     "build": "npm.cmd run build:main && npm.cmd run build:renderer",
+    "dist": "electron-builder --win --publish never",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-arabic": "^5.2.5",
     "@jisr/shared": "*",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.503.0",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
@@ -28,7 +32,8 @@
     "@types/react-dom": "^19.1.2",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.4.1",
-    "electron": "^45.5.0",
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.2",
     "vite": "^6.3.5"
   }

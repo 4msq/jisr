@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { AudioLines, PhoneCall, Volume2, VolumeX } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AudioLines, Brain, Monitor, PhoneCall, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
+import type { JisrPersonaMode } from '@jisr/shared';
+import { apiFetch } from '../lib/api';
 import { AssistantChatPanel } from '../components/AssistantChatPanel';
 import { LiveCallScreen } from '../components/LiveCallScreen';
 import { LiveAudioEngine } from '../lib/liveAudio';
@@ -15,10 +17,32 @@ import {
 import '../components/VoiceRecorderBar.css';
 
 export const AssistantPage: React.FC = () => {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [liveOpen, setLiveOpen] = useState(false);
   const [autoSpeak, setAutoSpeakState] = useState<boolean>(() => getAutoSpeak());
+  const [personaMode, setPersonaMode] = useState<JisrPersonaMode>('balanced');
   const prewarmedRef = useRef<LiveAudioEngine | null>(null);
+
+  useEffect(() => {
+    void apiFetch<{ ok: boolean; personaMode: JisrPersonaMode }>('/api/triggers')
+      .then((res) => {
+        if (res.personaMode) setPersonaMode(res.personaMode);
+      })
+      .catch(() => {});
+  }, []);
+
+  const switchPersona = async (mode: JisrPersonaMode) => {
+    setPersonaMode(mode);
+    try {
+      await apiFetch('/api/triggers/persona', {
+        method: 'PUT',
+        body: JSON.stringify({ personaMode: mode }),
+      });
+    } catch {
+      // ignore offline
+    }
+  };
 
   useEffect(() => {
     return onAutoSpeakChange(setAutoSpeakState);
@@ -83,6 +107,16 @@ export const AssistantPage: React.FC = () => {
         <div className="row" style={{ gap: 6, flexShrink: 0 }}>
           <button
             type="button"
+            className="assistant-autospeak-icon"
+            onClick={() => navigate('/computer')}
+            aria-label="فتح شاشة الكمبيوتر"
+            title="فتح شاشة الكمبيوتر (اختياري)"
+          >
+            <Monitor size={16} />
+          </button>
+
+          <button
+            type="button"
             className={`assistant-autospeak-icon ${autoSpeak ? 'on' : ''}`}
             data-testid="auto-speak-toggle"
             onClick={toggleAutoSpeak}
@@ -102,6 +136,37 @@ export const AssistantPage: React.FC = () => {
             <span>اتصال مباشر</span>
           </button>
         </div>
+      </div>
+
+      {/* Quick Persona Mode Switcher */}
+      <div className="row" style={{ gap: 6, justifyContent: 'center' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${personaMode === 'pilot' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1, fontSize: '0.78rem' }}
+          onClick={() => void switchPersona('pilot')}
+        >
+          <Zap size={13} />
+          <span>طيار سريع</span>
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${personaMode === 'balanced' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1, fontSize: '0.78rem' }}
+          onClick={() => void switchPersona('balanced')}
+        >
+          <Sparkles size={13} />
+          <span>متوازن</span>
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${personaMode === 'engineer' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1, fontSize: '0.78rem' }}
+          onClick={() => void switchPersona('engineer')}
+        >
+          <Brain size={13} />
+          <span>مهندس خبير</span>
+        </button>
       </div>
 
       <AssistantChatPanel />

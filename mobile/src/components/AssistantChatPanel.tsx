@@ -25,6 +25,8 @@ import {
   MousePointer,
   Power,
   Check,
+  Copy,
+  Play,
   X,
   Loader2,
 } from 'lucide-react';
@@ -128,36 +130,241 @@ function renderInlineMarkdown(line: string, keyPrefix: string): React.ReactNode[
   });
 }
 
-function RichArabicText({ text }: { text: string }) {
+const RUNNABLE_LANGS = new Set(['powershell', 'ps1', 'ps', 'cmd', 'bat', 'bash', 'sh', 'shell']);
+
+function RichCodeCard({
+  lang,
+  code,
+  onRunOnPc,
+}: {
+  lang: string;
+  code: string;
+  onRunOnPc?: (cmd: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const canRun = Boolean(onRunOnPc && (RUNNABLE_LANGS.has(lang.toLowerCase()) || (!lang && code.length < 220)));
+
+  return (
+    <div
+      style={{
+        borderRadius: 12,
+        overflow: 'hidden',
+        background: 'rgba(9, 14, 26, 0.82)',
+        border: '1px solid rgba(255, 255, 255, 0.14)',
+      }}
+    >
+      <div
+        className="row-between"
+        style={{
+          padding: '6px 10px',
+          background: 'rgba(255, 255, 255, 0.05)',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+          gap: 8,
+        }}
+      >
+        <span style={{ fontSize: '0.72rem', color: 'var(--muted)', fontFamily: 'monospace' }}>
+          {lang || 'code'}
+        </span>
+        <div className="row" style={{ gap: 6 }}>
+          {canRun && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+              onClick={() => onRunOnPc?.(code)}
+            >
+              <Play size={11} />
+              <span>تشغيل على الكمبيوتر</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+            onClick={() => {
+              void navigator.clipboard?.writeText(code);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+            <span>{copied ? 'نُسخ' : 'نسخ'}</span>
+          </button>
+        </div>
+      </div>
+      <pre
+        dir="ltr"
+        style={{
+          margin: 0,
+          padding: '10px 12px',
+          color: '#E6F1FF',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+          fontSize: '0.78rem',
+          lineHeight: 1.5,
+          overflowX: 'auto',
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          textAlign: 'left',
+        }}
+      >
+        {code}
+      </pre>
+    </div>
+  );
+}
+
+function RichTableCard({ rawLines }: { rawLines: string[] }) {
+  const [copied, setCopied] = useState(false);
+  const parseRow = (line: string) =>
+    line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+
+  const headers = parseRow(rawLines[0] || '');
+  const dataRows = rawLines
+    .slice(2)
+    .filter((l) => l.includes('|'))
+    .map(parseRow);
+
+  return (
+    <div
+      style={{
+        borderRadius: 12,
+        overflow: 'hidden',
+        border: '1px solid var(--border)',
+        background: 'rgba(255, 255, 255, 0.04)',
+      }}
+    >
+      <div
+        className="row-between"
+        style={{
+          padding: '5px 10px',
+          background: 'rgba(255, 255, 255, 0.05)',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
+        <span style={{ fontSize: '0.74rem', fontWeight: 600 }}>جدول مقارنة</span>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+          onClick={() => {
+            void navigator.clipboard?.writeText(rawLines.join('\n'));
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check size={11} /> : <Copy size={11} />}
+          <span>{copied ? 'نُسخ ✓' : 'نسخ الجدول'}</span>
+        </button>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+          <thead>
+            <tr style={{ background: 'rgba(10, 132, 255, 0.12)' }}>
+              {headers.map((h, i) => (
+                <th
+                  key={i}
+                  style={{
+                    padding: '7px 10px',
+                    textAlign: 'right',
+                    fontWeight: 700,
+                    borderBottom: '1px solid var(--border)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {renderInlineMarkdown(h, `th-${i}`)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {dataRows.map((row, rIdx) => (
+              <tr
+                key={rIdx}
+                style={{
+                  background: rIdx % 2 === 1 ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
+                }}
+              >
+                {headers.map((_, cIdx) => (
+                  <td
+                    key={cIdx}
+                    style={{
+                      padding: '6px 10px',
+                      borderBottom: '1px solid rgba(255,255,255,0.06)',
+                      verticalAlign: 'top',
+                    }}
+                  >
+                    {renderInlineMarkdown(row[cIdx] || '', `td-${rIdx}-${cIdx}`)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function RichMetricsStrip({ text }: { text: string }) {
+  const cpuMatch = text.match(/(?:المعالج|CPU)[^0-9]{0,16}(\d{1,3})\s*%/i);
+  const ramMatch = text.match(/(?:الرام|الذاكرة|RAM)[^0-9]{0,16}(\d{1,3})\s*%/i);
+  const diskMatch = text.match(/(?:القرص|التخزين|Disk)[^0-9]{0,16}(\d{1,3})\s*%/i);
+  const items: Array<{ label: string; pct: number }> = [];
+  if (cpuMatch) items.push({ label: 'المعالج (CPU)', pct: Math.min(100, Number(cpuMatch[1])) });
+  if (ramMatch) items.push({ label: 'الرام (RAM)', pct: Math.min(100, Number(ramMatch[1])) });
+  if (diskMatch) items.push({ label: 'القرص (Disk)', pct: Math.min(100, Number(diskMatch[1])) });
+  if (items.length < 2) return null;
+
+  return (
+    <div
+      className="col"
+      style={{
+        gap: 6,
+        padding: '8px 10px',
+        borderRadius: 12,
+        background: 'rgba(10, 132, 255, 0.08)',
+        border: '1px solid rgba(10, 132, 255, 0.22)',
+      }}
+    >
+      {items.map((it) => (
+        <div key={it.label} className="col" style={{ gap: 3 }}>
+          <div className="row-between" style={{ fontSize: '0.76rem' }}>
+            <span>{it.label}</span>
+            <strong>{it.pct}%</strong>
+          </div>
+          <div style={{ height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${it.pct}%`,
+                height: '100%',
+                borderRadius: 99,
+                background: it.pct >= 85 ? '#ff453a' : it.pct >= 65 ? '#ff9f0a' : '#34c759',
+              }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RichArabicText({ text, onRunOnPc }: { text: string; onRunOnPc?: (cmd: string) => void }) {
   const segments = text.split(/(```[\s\S]*?```)/g);
   return (
     <div className="col" style={{ gap: 6 }}>
+      <RichMetricsStrip text={text} />
       {segments.map((seg, sIdx) => {
         if (seg.startsWith('```') && seg.endsWith('```')) {
-          const inner = seg.slice(3, -3).replace(/^[a-zA-Z0-9_-]*\r?\n/, '');
-          return (
-            <pre
-              key={`code-${sIdx}`}
-              dir="ltr"
-              style={{
-                margin: 0,
-                padding: '10px 12px',
-                borderRadius: 12,
-                background: 'rgba(9, 14, 26, 0.72)',
-                border: '0.5px solid rgba(255, 255, 255, 0.16)',
-                color: '#E6F1FF',
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                fontSize: '0.78rem',
-                lineHeight: 1.5,
-                overflowX: 'auto',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                textAlign: 'left',
-              }}
-            >
-              {inner.trim()}
-            </pre>
-          );
+          const body = seg.slice(3, -3);
+          const langMatch = body.match(/^([a-zA-Z0-9_-]+)\r?\n/);
+          const lang = langMatch ? langMatch[1] : '';
+          const inner = (langMatch ? body.slice(langMatch[0].length) : body).trim();
+          return <RichCodeCard key={`code-${sIdx}`} lang={lang} code={inner} onRunOnPc={onRunOnPc} />;
         }
 
         const lines = seg.split(/\r?\n/);
@@ -179,8 +386,28 @@ function RichArabicText({ text }: { text: string }) {
           bulletBuf = [];
         };
 
-        lines.forEach((line, lIdx) => {
+        for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+          const line = lines[lIdx];
           const trimmed = line.trim();
+
+          // Detect Markdown table block: header line with | followed by separator |---|
+          if (
+            trimmed.includes('|') &&
+            lIdx + 1 < lines.length &&
+            /^\|?[\s:-]+\|[\s|:-]+$/.test(lines[lIdx + 1].trim())
+          ) {
+            flushBullets(lIdx);
+            const tableLines = [lines[lIdx], lines[lIdx + 1]];
+            let j = lIdx + 2;
+            while (j < lines.length && lines[j].trim().includes('|')) {
+              tableLines.push(lines[j]);
+              j++;
+            }
+            nodes.push(<RichTableCard key={`tbl-${sIdx}-${lIdx}`} rawLines={tableLines} />);
+            lIdx = j - 1;
+            continue;
+          }
+
           if (/^[-•*]\s+/.test(trimmed)) {
             bulletBuf.push(trimmed.replace(/^[-•*]\s+/, ''));
           } else {
@@ -193,7 +420,7 @@ function RichArabicText({ text }: { text: string }) {
               );
             }
           }
-        });
+        }
         flushBullets(lines.length);
         return <React.Fragment key={`seg-${sIdx}`}>{nodes}</React.Fragment>;
       })}
@@ -714,9 +941,22 @@ export const AssistantChatPanel: React.FC<AssistantChatPanelProps> = ({
             {m.role === 'assistant' && renderStepsChips(m.metadata?.steps)}
             {m.role === 'assistant' ? (
               <div className="col" style={{ gap: 6 }}>
-                <RichArabicText text={m.text} />
+                <RichArabicText
+                  text={m.text}
+                  onRunOnPc={(cmd) => void sendMessage(`نفّذ هذا الأمر على الكمبيوتر:\n\`\`\`powershell\n${cmd}\n\`\`\``)}
+                />
                 {m.text && (
-                  <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                      onClick={() => void navigator.clipboard?.writeText(m.text)}
+                      aria-label="نسخ الرد"
+                    >
+                      <Copy size={12} />
+                      <span>نسخ</span>
+                    </button>
                     <SpeakMessageButton text={m.text} messageId={m.id} />
                   </div>
                 )}

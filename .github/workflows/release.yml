@@ -1,0 +1,64 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build server, mobile, and desktop
+        run: npm run build
+
+      - name: Build & publish Windows NSIS installer
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+
+      - name: Update release notes with AI installer guide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $notes = @"
+          ## جسر (Jisr) $env:TAG_NAME
+
+          ### 🤖 ثبّته بالذكاء الاصطناعي (Install with AI)
+          انسخ هذه الجملة وأرسلها لأي ذكاء اصطناعي (Claude / ChatGPT / Gemini / Cursor / Copilot):
+
+          > ادخل على https://github.com/4msq/jisr واقرأ ملف INSTALL_FOR_AI.md ونفّذ كل خطوة فيه بالترتيب لتثبيت تطبيق جسر على جهازي بجميع ميزاته، واسألني عند أي خطوة تحتاج تدخلي.
+
+          - دليل التثبيت للذكاء الاصطناعي: https://github.com/4msq/jisr/blob/main/INSTALL_FOR_AI.md
+          - دليل ربط Tailscale بالتفصيل: https://github.com/4msq/jisr/blob/main/TAILSCALE_SETUP.md
+
+          ### 📦 التثبيت اليدوي السريع
+          1. نزّل ملف ``Jisr-Setup-*.exe`` من المرفقات أدناه وشغّله.
+          2. عند ظهور تحذير Windows SmartScreen اضغط **معلومات إضافية (More info)** ثم **تشغيل على أي حال (Run anyway)** لأن التطبيق غير موقّع رقميًا حاليًا.
+          3. افتح جسر، ثبّت Tailscale، وامسح رمز QR من جوالك.
+          "@
+          gh release edit "$env:TAG_NAME" --notes "$notes"

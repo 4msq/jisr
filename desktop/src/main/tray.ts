@@ -42,6 +42,8 @@ export function createAppTray(opts: {
   onToggleWakeWord?: (enabled: boolean) => void;
   onToggleJarvisHud?: () => void;
   onStopSession: () => void;
+  onCheckUpdates?: () => void;
+  onInstallUpdate?: () => void;
   onQuit: () => void;
 }) {
   const idleImg = loadTrayIcon('tray-idle.png', [10, 132, 255]);
@@ -51,6 +53,7 @@ export function createAppTray(opts: {
   let activeSessionPhone: string | null = null;
   let voicePhase = 'idle';
   let wakeEnabled = true;
+  let updateStatus: { phase: string; message: string } | null = null;
 
   const rebuildMenu = () => {
     const isBusy = Boolean(activeSessionPhone) || voicePhase !== 'idle';
@@ -88,6 +91,18 @@ export function createAppTray(opts: {
             { label: `إيقاف الجلسة النشطة (${activeSessionPhone})`, click: opts.onStopSession },
           ]
         : []),
+      ...(updateStatus?.phase === 'downloading'
+        ? [{ label: updateStatus.message || 'جارٍ تحميل تحديث…', enabled: false }]
+        : updateStatus?.phase === 'downloaded'
+          ? [
+              {
+                label: 'التحديث جاهز — أعد التشغيل الآن',
+                click: () => opts.onInstallUpdate?.(),
+              },
+            ]
+          : opts.onCheckUpdates
+            ? [{ label: 'التحقق من التحديثات', click: opts.onCheckUpdates }]
+            : []),
       { type: 'separator' },
       { label: 'إنهاء جسر بالكامل', click: opts.onQuit },
     ]);
@@ -106,6 +121,10 @@ export function createAppTray(opts: {
     setVoiceStatus: (phase: string, wake: boolean) => {
       voicePhase = phase;
       wakeEnabled = wake;
+      rebuildMenu();
+    },
+    setUpdateStatus: (st: { phase: string; message: string }) => {
+      updateStatus = st;
       rebuildMenu();
     },
   };

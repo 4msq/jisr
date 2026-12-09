@@ -1,4 +1,4 @@
-import { clipboard, desktopCapturer, shell } from 'electron';
+import { clipboard, desktopCapturer, screen, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +11,7 @@ import { discoverMonitors } from './displays.js';
 import { hashFileSha256, sanitizeFilename } from './files.js';
 import { captureWebcamOrScreen } from './jarvisHud.js';
 import { warmPsWorker } from './psWorker.js';
+import type { JarvisScreenOverlay } from './screenOverlay.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_SHELL_OUTPUT_CHARS = 8192;
@@ -28,6 +29,7 @@ export interface PcCommandContext {
   onControlJisrApp?: (
     cmd: Extract<PcQuickCommand, { kind: 'control_jisr_app' }>
   ) => Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }>;
+  screenOverlay?: JarvisScreenOverlay;
 }
 
 interface CommandLogEntry {
@@ -2191,6 +2193,272 @@ $wins = Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle.
         await execFileAsync('shutdown.exe', ['/a'], { windowsHide: true }).catch(() => {});
       }
       return { ok: true, data: { action: cmd.action } };
+    }
+
+    if (cmd.kind === 'screen_overlay') {
+      if (!ctx.screenOverlay) return { ok: false, error: 'طبقة التأشير الشفافة غير متاحة حاليًا' };
+      if (cmd.action === 'highlight') {
+        // Clear any existing highlight first so OCR/UIA always reads a clean screen
+        await ctx.screenOverlay.clear().catch(() => {});
+
+        // 1. Pixel-perfect Windows UI Automation lookup (Foreground Window + Taskbar) when targetText is provided
+        if (cmd.targetText && cmd.targetText.trim()) {
+          if (cmd.targetWindow) {
+            await focusWindowOnWindows(cmd.targetWindow).catch(() => {});
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          const qRaw = cmd.targetText.trim();
+          const qEsc = qRaw.replace(/'/g, "''");
+          const uiaRes = await execPowerShell(
+            `Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes;
+             Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class UiFgHl2 { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string title); }';
+             $roots = @();
+             $fg = [UiFgHl2]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { $roots += $fg }
+             $tb = [UiFgHl2]::FindWindow('Shell_TrayWnd', $null); if ($tb -ne [IntPtr]::Zero) { $roots += $tb }
+             $q = '${qEsc}'.ToLower();
+             $cond = [System.Windows.Automation.Condition]::TrueCondition;
+             $best = $null; $bestScore = 0;
+             foreach ($hwnd in $roots) {
+               try {
+                 $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd);
+                 $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond);
+                 foreach ($el in $all) {
+                   try {
+                     if ($el.Current.IsOffscreen) { continue }
+                     $r = $el.Current.BoundingRectangle;
+                     if ([double]::IsInfinity($r.Width) -or $r.Width -lt 6 -or $r.Height -lt 6 -or $r.Width -gt 900 -or $r.Height -gt 400) { continue }
+                     $nm = ($el.Current.Name + '').Trim();
+                     $aid = ($el.Current.AutomationId + '').Trim();
+                     $nl = $nm.ToLower(); $al = $aid.ToLower();
+                     $score = 0;
+                     if ($nl -eq $q -or $al -eq $q) { $score = 100 }
+                     elseif ($nl.Contains($q) -or $al.Contains($q)) { $score = 70 }
+                     elseif ($nl.Length -ge 3 -and $q.Contains($nl)) { $score = 50 }
+                     if ($score -gt 0) {
+                       $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.','';
+                       if (@('Button','TabItem','MenuItem','Hyperlink','Edit','CheckBox','ComboBox','ListItem') -contains $ct) { $score += 15 }
+                       if ($score -gt $bestScore) {
+                         $bestScore = $score;
+                         $best = @{ x = [int][math]::Round($r.X); y = [int][math]::Round($r.Y); width = [int][math]::Round($r.Width); height = [int][math]::Round($r.Height); matchedName = $nm; controlType = $ct };
+                         if ($bestScore -ge 115) { break }
+                       }
+                     }
+                   } catch {}
+                 }
+               } catch {}
+               if ($bestScore -ge 115) { break }
+             }
+             if ($best) { $best | ConvertTo-Json -Compress } else { Write-Output 'NOT_FOUND' }`,
+            { timeoutMs: 6000 }
+          ).catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+
+          const rawOut = (uiaRes.stdout || '').trim();
+          if (uiaRes.exitCode === 0 && rawOut.startsWith('{')) {
+            try {
+              const box = JSON.parse(rawOut) as {
+                x: number;
+                y: number;
+                width: number;
+                height: number;
+                matchedName?: string;
+              };
+              const shown = await ctx.screenOverlay.showHighlight({
+                x: box.x,
+                y: box.y,
+                width: box.width,
+                height: box.height,
+                coordSpace: 'physical',
+                anchor: 'topleft',
+                label: cmd.label || box.matchedName || qRaw,
+                color: cmd.color,
+                durationMs: cmd.durationMs,
+              });
+              return { ok: true, data: { ...shown.data, mode: 'uia_exact', matchedName: box.matchedName } };
+            } catch {
+              // fall through to Windows 11 OCR
+            }
+          }
+
+          // 2. Universal 1-pixel Windows 11 Built-in OCR (2x upscaled + I/l/1 normalization + fuzzy match + whole-icon framing!)
+          try {
+            const primary = screen.getPrimaryDisplay();
+            const scaleFactor = primary.scaleFactor || 1;
+            const physW = Math.round(primary.size.width * scaleFactor);
+            const physH = Math.round(primary.size.height * scaleFactor);
+            const sources = await desktopCapturer.getSources({
+              types: ['screen'],
+              thumbnailSize: { width: physW, height: physH },
+            });
+            if (sources[0]) {
+              const ocrScale = 2;
+              const upscaled = sources[0].thumbnail.resize({
+                width: physW * ocrScale,
+                height: physH * ocrScale,
+                quality: 'good',
+              });
+              const pngBuf = upscaled.toPNG();
+              const tmpImg = path.join(os.tmpdir(), `jisr_hl_ocr_${Date.now()}.png`);
+              fs.writeFileSync(tmpImg, pngBuf);
+              const imgEsc = tmpImg.replace(/'/g, "''");
+              try {
+                const ocrRes = await execPowerShell(
+                  `Add-Type -AssemblyName System.Runtime.WindowsRuntime;
+                   $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0];
+                   function AwaitW($t, $r) { $n = $asTask.MakeGenericMethod($r).Invoke($null, @($t)); $n.Wait(-1) | Out-Null; return $n.Result }
+                   function NormOcr([string]$s) {
+                     $t = $s.ToLower() -replace '[i\\|1!]', 'l' -replace '0', 'o' -replace '[\\u064B-\\u065F\\u0670]', '' -replace '[أإآ]', 'ا' -replace 'ة', 'ه' -replace 'ى', 'ي' -replace '[^a-z0-9\\u0600-\\u06FF]', '';
+                     return $t;
+                   }
+                   function FuzzyMatch([string]$a, [string]$b) {
+                     if ($a.Length -lt 4 -or $b.Length -lt 4) { return $false }
+                     if ([math]::Abs($a.Length - $b.Length) -gt 2) { return $false }
+                     $common = 0; $minL = [math]::Min($a.Length, $b.Length);
+                     for ($k = 0; $k -lt $minL; $k++) { if ($a[$k] -eq $b[$k]) { $common++ } }
+                     if (($common / [double][math]::Max($a.Length, $b.Length)) -ge 0.72) { return $true }
+                     if ($a.Length -ge 5 -and $b.Contains($a.Substring(1))) { return $true }
+                     if ($b.Length -ge 5 -and $a.Contains($b.Substring(1))) { return $true }
+                     return $false;
+                   }
+                   $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];
+                   $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
+                   $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
+                   $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime];
+                   $null = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType=WindowsRuntime];
+                   $null = [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime];
+                   $f = AwaitW ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${imgEsc}')) ([Windows.Storage.StorageFile]);
+                   $s = AwaitW ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);
+                   $d = AwaitW ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]);
+                   $b = AwaitW ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);
+                   $s.Dispose();
+                   $qRawStr = '${qEsc}'.Trim();
+                   $qNorm = NormOcr $qRawStr;
+                   $qTokens = @($qRawStr -split '\\s+' | ForEach-Object { NormOcr $_ } | Where-Object { $_.Length -gt 0 });
+                   $isLatin = $qRawStr -match '[a-zA-Z]';
+                   $engines = @();
+                   try { $engEn = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('en-US'))) } catch { $engEn = $null }
+                   $engUser = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages();
+                   if ($isLatin) { if ($engEn) { $engines += $engEn }; if ($engUser -and (-not $engEn -or $engUser.RecognizerLanguage.LanguageTag -ne $engEn.RecognizerLanguage.LanguageTag)) { $engines += $engUser } }
+                   else { if ($engUser) { $engines += $engUser }; if ($engEn -and (-not $engUser -or $engEn.RecognizerLanguage.LanguageTag -ne $engUser.RecognizerLanguage.LanguageTag)) { $engines += $engEn } }
+                   $best = $null; $bestScore = 0;
+                   foreach ($eng in $engines) {
+                     $res = AwaitW ($eng.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]);
+                     foreach ($line in $res.Lines) {
+                       $words = @($line.Words);
+                       for ($i = 0; $i -lt $words.Count; $i++) {
+                         $spanRaw = ''; $spanNorm = ''; $minX = 999999.0; $minY = 999999.0; $maxX = 0.0; $maxY = 0.0;
+                         for ($j = $i; $j -lt [math]::Min($words.Count, $i + $qTokens.Count + 2); $j++) {
+                           $w = $words[$j];
+                           $wn = NormOcr $w.Text;
+                           $spanRaw = if ($spanRaw) { "$spanRaw $($w.Text)" } else { "$($w.Text)" };
+                           $spanNorm = $spanNorm + $wn;
+                           $r = $w.BoundingRect;
+                           if ($r.X -lt $minX) { $minX = $r.X }; if ($r.Y -lt $minY) { $minY = $r.Y };
+                           if (($r.X + $r.Width) -gt $maxX) { $maxX = $r.X + $r.Width };
+                           if (($r.Y + $r.Height) -gt $maxY) { $maxY = $r.Y + $r.Height };
+                           if (-not $spanNorm) { continue }
+                           $sc = 0; $subX = $minX; $subW = $maxX - $minX;
+                           if ($spanNorm -eq $qNorm) { $sc = 130 }
+                           elseif ($spanNorm.Contains($qNorm)) {
+                             $idx = $spanNorm.IndexOf($qNorm);
+                             if ($spanNorm.Length -gt $qNorm.Length + 2) {
+                               $subX = $minX + ($subW * ($idx / [double]$spanNorm.Length));
+                               $subW = $subW * ($qNorm.Length / [double]$spanNorm.Length);
+                               $sc = 100;
+                             } else { $sc = 115 }
+                           }
+                           elseif ($qTokens.Count -gt 1 -and $spanNorm.Contains($qTokens[0]) -and $spanNorm.Contains($qTokens[-1])) { $sc = 92 }
+                           elseif (FuzzyMatch $spanNorm $qNorm) { $sc = 85 }
+                           if ($sc -gt $bestScore) {
+                             $bestScore = $sc;
+                             $best = @{ x = [int][math]::Round($subX / ${ocrScale}); y = [int][math]::Round($minY / ${ocrScale}); width = [int][math]::Round($subW / ${ocrScale}); height = [int][math]::Round(($maxY - $minY) / ${ocrScale}); matchedName = $spanRaw };
+                           }
+                         }
+                       }
+                     }
+                     if ($bestScore -ge 130) { break }
+                   }
+                   $b.Dispose();
+                   if ($best) { $best | ConvertTo-Json -Compress } else { Write-Output 'NOT_FOUND' }`,
+                  { timeoutMs: 9000 }
+                ).catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+
+                const ocrOut = (ocrRes.stdout || '').trim();
+                if (ocrRes.exitCode === 0 && ocrOut.startsWith('{')) {
+                  const box = JSON.parse(ocrOut) as {
+                    x: number;
+                    y: number;
+                    width: number;
+                    height: number;
+                    matchedName?: string;
+                  };
+                  // Smart Whole-Icon Framing: if OCR matched a compact desktop/app icon label under an icon
+                  // (height <= 26px, width <= 135px), expand cleanly upward to hug BOTH the icon square AND its title!
+                  let finalX = box.x;
+                  let finalY = box.y;
+                  let finalW = box.width;
+                  let finalH = box.height;
+                  const looksLikeIcon =
+                    box.height <= Math.round(26 * scaleFactor) &&
+                    box.width <= Math.round(135 * scaleFactor) &&
+                    /(?:لعبة|لعبه|أيقونة|ايقونة|ايقونه|برنامج|تطبيق|game|icon|app)/i.test(cmd.label || '');
+                  if (looksLikeIcon) {
+                    const iconLift = Math.round(58 * scaleFactor);
+                    const minCellW = Math.round(74 * scaleFactor);
+                    const cx = box.x + box.width / 2;
+                    finalW = Math.max(box.width + Math.round(14 * scaleFactor), minCellW);
+                    finalX = Math.max(0, Math.round(cx - finalW / 2));
+                    finalY = Math.max(0, box.y - iconLift);
+                    finalH = box.height + iconLift + Math.round(6 * scaleFactor);
+                  }
+                  const shown = await ctx.screenOverlay.showHighlight({
+                    x: finalX + Math.round(primary.bounds.x * scaleFactor),
+                    y: finalY + Math.round(primary.bounds.y * scaleFactor),
+                    width: finalW,
+                    height: finalH,
+                    coordSpace: 'physical',
+                    anchor: 'topleft',
+                    label: cmd.label || box.matchedName || qRaw,
+                    color: cmd.color,
+                    durationMs: cmd.durationMs,
+                  });
+                  return { ok: true, data: { ...shown.data, mode: 'windows_ocr_2x_exact', matchedName: box.matchedName } };
+                }
+              } finally {
+                try { fs.unlinkSync(tmpImg); } catch {}
+              }
+            }
+          } catch {
+            // fall through
+          }
+
+          if (typeof cmd.x !== 'number' || typeof cmd.y !== 'number') {
+            return {
+              ok: false,
+              error: `لم أجد «${qRaw}» على الشاشة حاليًا — تأكد أنه ظاهر أمامك على الشاشة.`,
+            };
+          }
+        }
+
+        return await ctx.screenOverlay.showHighlight({
+          x: Number(cmd.x ?? 640),
+          y: Number(cmd.y ?? 360),
+          width: cmd.width,
+          height: cmd.height,
+          coordSpace: cmd.coordSpace || 'screenshot',
+          anchor: cmd.anchor || 'center',
+          label: cmd.label,
+          color: cmd.color,
+          durationMs: cmd.durationMs,
+        });
+      }
+      if (cmd.action === 'island') {
+        return await ctx.screenOverlay.showIsland({
+          label: cmd.label || 'جسر ينفّذ المهمة...',
+          status: cmd.status || 'running',
+          durationMs: cmd.durationMs,
+        });
+      }
+      return await ctx.screenOverlay.clear();
     }
 
     return { ok: false, error: 'أمر غير معروف' };

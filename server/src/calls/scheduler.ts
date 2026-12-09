@@ -9,8 +9,14 @@ import type { Db } from '../db.js';
 import type { ServerConfig } from '../config.js';
 import { newId } from '../crypto.js';
 import type { PushService } from '../push.js';
+import type { WsHub } from '../ws/hub.js';
 import type { CallProvider } from './providers/types.js';
 import type { MockCallProvider } from './providers/mock.js';
+import {
+  dispatchFreeInteractiveCall,
+  getFreeCallSettings,
+  hasExternalFreeCallConfigured,
+} from './freeCallProvider.js';
 import { rowToTaskRecord, type RawTaskRow } from '../routes/tasks.js';
 
 export interface CallJobRow {
@@ -84,7 +90,8 @@ export class CallScheduler {
     private config: ServerConfig,
     private provider: CallProvider,
     private push: PushService,
-    private now: () => Date = () => new Date()
+    private now: () => Date = () => new Date(),
+    private hub?: WsHub
   ) {}
 
   start(intervalMs = 5000) {
@@ -220,14 +227,22 @@ export class CallScheduler {
         }
 
         const timeStr = occ.startTime || '09:00';
-        const offsetMin = occ.task.reminder.offsetMin ?? 15;
-        const callLocalDt = DateTime.fromISO(`${occ.occurrenceDate}T${timeStr}`, { zone: occ.task.tz }).minus({
-          minutes: offsetMin,
-        });
-        if (!callLocalDt.isValid) continue;
+        const offsetMin = occ.task.reminder.offsetMin ?? 0;
+        const startLocalDt = DateTime.fromISO(`${occ.occurrenceDate}T${timeStr}`, { zone: occ.task.tz });
+        if (!startLocalDt.isValid) continue;
+
+        let callLocalDt = startLocalDt.minus({ minutes: offsetMin });
+        if (callLocalDt.toUTC().toMillis() < nowDt.toMillis() - 120_000) {
+          // If (startTime - offsetMin) is in the past (e.g. reminder set 2 min ahead with 15 min offset)
+          // while the actual startTime is still upcoming, clamp the call to startTime instead of dropping it.
+          if (startLocalDt.toUTC().toMillis() >= nowDt.toMillis() - 120_000) {
+            callLocalDt = startLocalDt;
+          } else {
+            continue; // skip truly past occurrences
+          }
+        }
 
         const callUtc = callLocalDt.toUTC();
-        if (callUtc.toMillis() < nowDt.toMillis() - 120_000) continue; // skip past occurrences
 
         const idempKey = `rem:${occ.task.id}:${occ.occurrenceDate}:1`;
         const msgText = buildReminderMessageText({
@@ -362,6 +377,35 @@ export class CallScheduler {
 
         if (claim.changes === 0) continue;
 
+        // Free Interactive Call Channel (Telegram CallMeBot + Bark 30s Critical Ring + Live AI Call)
+        const freeCfg = getFreeCallSettings(this.config);
+        const cleanInteractiveTopic = job.message_text
+          .replace(/\s*اضغط\s*1\s*لتأكيد[^.]*\.?/g, '')
+          .trim() || job.message_text;
+        if (hasExternalFreeCallConfigured(freeCfg) && freeCfg.enableForReminders) {
+          try {
+            const freeRes = await dispatchFreeInteractiveCall({
+              accountId: job.account_id,
+              topic: cleanInteractiveTopic,
+              spokenMessage: cleanInteractiveTopic,
+              reason: job.kind === 'test' ? 'test' : 'reminder',
+              config: this.config,
+              hub: this.hub,
+              push: this.push,
+            });
+            this.db
+              .prepare(
+                `UPDATE call_jobs
+                 SET status = 'completed', provider = 'free_interactive', provider_call_id = ?, updated_at = ?
+                 WHERE id = ? AND status = 'dialing'`
+              )
+              .run(freeRes.callId, this.now().toISOString(), job.id);
+            continue;
+          } catch {
+            // Fall through to standard provider if free channel unexpectedly throws
+          }
+        }
+
         const phone = this.db
           .prepare('SELECT e164, verified_at, consent_at FROM phone_numbers WHERE account_id = ?')
           .get(job.account_id) as
@@ -369,6 +413,45 @@ export class CallScheduler {
           | undefined;
 
         if (!phone || !phone.verified_at || !phone.consent_at) {
+          // If no verified Twilio phone is set, still deliver via Jisr's free interactive call
+          // whenever the user has native Web Push enabled or an online phone connected.
+          const hasNativePushSub = Boolean(
+            this.db
+              .prepare(
+                `SELECT 1 FROM push_subscriptions ps
+                 JOIN devices d ON d.id = ps.device_id
+                 WHERE d.account_id = ?
+                 LIMIT 1`
+              )
+              .get(job.account_id)
+          );
+          const phoneRows = this.db
+            .prepare(`SELECT id FROM devices WHERE account_id = ? AND kind = 'phone' AND revoked_at IS NULL`)
+            .all(job.account_id) as Array<{ id: string }>;
+          const hasOnlinePhone = Boolean(this.hub && phoneRows.some((p) => this.hub!.isDeviceOnline(p.id)));
+          if (freeCfg.enableForReminders && (hasNativePushSub || hasOnlinePhone)) {
+            try {
+              const freeRes = await dispatchFreeInteractiveCall({
+                accountId: job.account_id,
+                topic: cleanInteractiveTopic,
+                spokenMessage: cleanInteractiveTopic,
+                reason: job.kind === 'test' ? 'test' : 'reminder',
+                config: this.config,
+                hub: this.hub,
+                push: this.push,
+              });
+              this.db
+                .prepare(
+                  `UPDATE call_jobs
+                   SET status = 'completed', provider = 'free_interactive', provider_call_id = ?, updated_at = ?
+                   WHERE id = ? AND status = 'dialing'`
+                )
+                .run(freeRes.callId, this.now().toISOString(), job.id);
+              continue;
+            } catch {
+              // fall through to mark failed
+            }
+          }
           this.db
             .prepare(`UPDATE call_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?`)
             .run('رقم الهاتف غير موثّق أو لم تُمنح الموافقة', nowIso, job.id);

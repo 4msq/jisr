@@ -186,7 +186,13 @@ export class AssistantEngine {
     approve: boolean
   ): Promise<{ ok: boolean; reply?: AssistantMessageDto; error?: string }> {
     const res = await resolvePendingConfirmation(
-      { hub: this.hub, db: this.db, accountId, config: this.config },
+      {
+        hub: this.hub,
+        db: this.db,
+        accountId,
+        config: this.config,
+        onTasksChanged: (aid, ids) => this.callScheduler?.reconcileAccountTasks(aid, ids),
+      },
       token,
       approve
     );
@@ -627,7 +633,13 @@ export class AssistantEngine {
           .slice(-16)
           .map((m) => ({ role: m.role, text: m.text }));
         const agentRes = await runGeminiAgentLoop({
-          ctx: { hub: this.hub, db: this.db, accountId, config: this.config },
+          ctx: {
+            hub: this.hub,
+            db: this.db,
+            accountId,
+            config: this.config,
+            onTasksChanged: (aid, ids) => this.callScheduler?.reconcileAccountTasks(aid, ids),
+          },
           userText: text,
           history: recentHistory,
           nowIso: effectiveNowIso,

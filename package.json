@@ -17,6 +17,7 @@
     "dev:mobile": "npm.cmd run dev -w mobile",
     "dev:desktop": "npm.cmd run dev -w desktop",
     "build": "npm.cmd run build -w server && npm.cmd run build -w mobile && npm.cmd run build -w desktop",
+    "dist:win": "npm.cmd run build && npm.cmd run dist -w desktop",
     "build:native": "dotnet publish desktop/native/InputHelper/InputHelper.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o desktop/native/bin",
     "test": "vitest run",
     "test:watch": "vitest",

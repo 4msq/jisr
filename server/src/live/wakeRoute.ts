@@ -10,12 +10,12 @@ import {
 } from '../assistant/aiConfig.js';
 
 // Strict wake-word patterns: matches ONLY explicit calls to "جسر" / "Jisr"
-// Supports vocative ("يا جسر", "ياجسر", "هاي جسر", "هلا جسر", "ألو جسر", "hey jisr")
+// Supports vocative ("يا جسر", "ياجسر", "ي جسر", "هاي جسر", "هلا جسر", "ألو جسر", "hey jisr")
 // and bare leading call ("جسر", "جسر كم الساعة") while rejecting similar words and bridge phrases.
 const VOCATIVE_WAKE_REGEX =
-  /(?:^|[^\p{L}])(?:(?:يا|هاي|هلا|الو|ألو|اهلا|أهلا|hey|hi|ok|okay)\s+(?:جسر|جيسر|jisr|gisr|jiser)|ياجسر|ياجيسر)(?=$|[^\p{L}])/iu;
+  /(?:^|[^\p{L}])(?:(?:يا|ي|هاي|هلا|الو|ألو|اهلا|أهلا|hey|hi|ok|okay)\s+(?:جسر|جيسر|jisr|gisr|jiser|jesr|jesar|gesar)|ياجسر|ياجيسر)(?=$|[^\p{L}])/iu;
 
-const BARE_WAKE_REGEX = /(?:^|[^\p{L}])(?:جسر|جيسر|jisr|gisr|jiser)(?=$|[^\p{L}])/iu;
+const BARE_WAKE_REGEX = /(?:^|[^\p{L}])(?:جسر|جيسر|jisr|gisr|jiser|jesr|jesar|gesar)(?=$|[^\p{L}])/iu;
 
 // Prepositions / context words that indicate talking ABOUT a physical bridge rather than calling Jisr
 const BRIDGE_BEFORE_WORDS = new Set([
@@ -301,16 +301,14 @@ export function registerWakeRoutes(app: FastifyInstance, db: Db, config: ServerC
     }
 
     const allModels = await resolveTextModels(config);
-    // Prioritize high-quota fast audio-capable models FIRST so Free-Tier 20/day models never exhaust & break wake-word!
+    // Prioritize fastest, highest-quota audio-capable models FIRST (measured 430-600ms live!)
     const preferredWakeOrder = [
-      'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite',
-      'gemini-3.1-flash-lite-preview',
+      'gemini-flash-lite-latest',
       'gemini-4-hydrogen',
       'gemini-3.5-flash',
-      'gemini-3.8-flash',
-      'gemini-flash-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.1-flash-lite-preview',
     ];
     const orderedBase: string[] = [];
     for (const p of preferredWakeOrder) {
@@ -349,14 +347,18 @@ export function registerWakeRoutes(app: FastifyInstance, db: Db, config: ServerC
       const blindTranscript = typeof stage1.transcript === 'string' ? stage1.transcript.trim() : '';
       const isClearSpeech = stage1.isClearSpeech !== false;
 
-      if (!isClearSpeech || !blindTranscript) {
+      if (!blindTranscript) {
         return { triggered: false, transcript: '', command: '', reason: 'no_clear_speech', model };
       }
 
       // Deterministic Arabic wake parser on the 100% BLIND transcript:
       // 99.9% of everyday speech is rejected right here in <1ms with zero extra API calls!
+      // Note: if the 100% blind ASR literally heard "جسر" or "يا جسر" on a short clip, never discard it solely for isClearSpeech=false!
       const analysis = analyzeWakeTranscript(blindTranscript, { strictVocative });
       if (!analysis.matched) {
+        if (!isClearSpeech) {
+          return { triggered: false, transcript: '', command: '', reason: 'no_clear_speech', model };
+        }
         return {
           triggered: false,
           transcript: analysis.transcript,

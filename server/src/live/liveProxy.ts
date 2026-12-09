@@ -11,7 +11,14 @@ import {
   getToolArabicLabel,
 } from '../assistant/pcTools.js';
 import { normalizeVoiceName, type LiveVoiceName } from './ttsRoute.js';
-import { formatMemoriesForSystemPrompt } from '../routes/memories.js';
+import {
+  extractAndSaveAutoMemories,
+  formatLearningContextForPrompt,
+  recordToolExecutionOutcome,
+  type RecordedToolStep,
+} from '../assistant/learning.js';
+import { buildSmartPcContextBlock } from '../assistant/smartContext.js';
+import { formatPersonaDirective, getPersonaAndTriggers } from '../routes/triggers.js';
 
 interface ClientLiveMsg {
   type: 'auth' | 'audio' | 'text' | 'audioEnd' | 'confirm' | 'voice' | 'mode' | 'screen_frame' | 'ping';
@@ -118,6 +125,8 @@ function buildVoiceSystemInstruction(
           '  16) للبريد الإلكتروني والتقويم: استخدم `fetch_inbox_summary` لقراءة وتلخيص الإيميلات الجديدة، وعند طلب الرد استدعِ `draft_email_reply` أولًا واقرأ النص للمستخدم ولا تستدعِ `send_email_draft` إلا بعد موافقته الصريحة؛ وللأوقات الفاضية في جدولك استخدم `find_free_slots`.',
           '  17) لديك حرية كاملة بالتحكم في برنامجك «جسر» نفسه عبر `control_jisr_app`: نقل النقطة العائمة (`voice_pill`) أو لوحة جسر (`jarvis_hud`) أو نافذة جسر (`main_window`) إلى أي مكان في الشاشة (فوق/تحت يمين/يسار/وسط أو إحداثيات أو الشاشة الثانية)، إظهارها أو إخفائها، تغيير شفافيتها، تغيير اسم لوحة جسر (`set_hud_title`)، تعديل ترتيب أزرارها (`set_hud_buttons`)، تغيير الثيم (داكن/فاتح)، أو إعادة الضبط لمكانها الأصلي.',
           '  18) قدرات السرعة القصوى والقوة الفائقة: لمعرفة الحالة الكاملة للكمبيوتر دفعة واحدة (النافذة النشطة + النوافذ المفتوحة + المعالج/الرام + الحافظة) استخدم `get_pc_context` في خطوة واحدة؛ لتنفيذ سلسلة خطوات متتابعة بسرعة 5 أضعاف استخدم `run_batch_actions`؛ للبحث داخل ملفات الكود والمشاريع استخدم `grep_files`؛ لتغيير السطوع أو الوضع الداكن/الفاتح أو إفراغ سلة المهملات أو إعدادات Windows استخدم `system_quick_toggle`؛ وللمؤقتات المؤجلة (مثل إطفاء الكمبيوتر بعد 30 دقيقة) استخدم `schedule_pc_timer`.',
+          '  19) التذكيرات والمواعيد والاتصال التلقائي (`create_task`): عندما يطلب المستخدم تذكيرًا في وقت معين مع تفعيل الاتصال أو يقول «ذكّرني الساعة X واتصل فيني» أو «سو لي تذكير بالاتصال»، يجب دائمًا تمرير `reminderType: "call"` و`reminderOffsetMin: 0` (ليتصل في نفس الوقت تمامًا، إلا إذا طلب قبلها بعدد دقائق محدد مثل «قبلها بربع ساعة»).',
+          '  20) التأشير على الشاشة والمهام الخلفية المستقلة: إذا سألك المستخدم «وين زر كذا؟» أو «أشّر لي على كذا في الشاشة»، استخدم `ui_inspect` أو مرّر `targetText` مباشرة داخل `highlight_on_screen` (دقة بكسل 100% عبر Windows UI Automation بدون تخمين إحداثيات!) ليرسم إطارًا مضيئًا وسهمًا متحركًا فوق الزر الفعلي تمامًا؛ ولا تعتمد على إحداثيات `x,y` إلا كخيار احتياطي للعناصر التي ليس لها نص. وإذا أعطاك مهمة مركّبة طويلة وقال «سوها بالخلفية واتصل فيني إذا خلصت»، استدعِ `start_background_mission` فورًا.',
           '- لا تطلق أوامر متعارضة معًا بشكل أعمى: مثلًا إذا أردت فتح برنامج والضغط على زر داخله، افتح البرنامج أولًا وتأكد من عودته، أو افحص عناصره ثم نفّذ الخطوة التالية بدقة (أو ادمجها في `run_batch_actions`).',
           '- الذكاء الذاتي والتعافي من الأخطاء: تحقق دائمًا من قيمة `ok` و`error` و`exitCode` التي تعيدها الأداة؛ إذا فشلت أداة، لا تقل «تم» أبدًا — استكشف البديل الذكي فورًا وصحّح الخطأ أو أخبر المستخدم بالسبب الحقيقي بوضوح.',
           '- إذا طلب إظهار شاشة الكمبيوتر على جواله استدعِ `open_desktop_screen`.',
@@ -146,7 +155,13 @@ async function decodeUpstreamData(data: unknown): Promise<string | null> {
   return null;
 }
 
-export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, config: ServerConfig) {
+export function registerLiveProxy(
+  app: FastifyInstance,
+  db: Db,
+  hub: WsHub,
+  config: ServerConfig,
+  onTasksChanged?: (accountId: string, taskIds?: string[]) => void
+) {
   app.register(async (wsApp) => {
     wsApp.get('/ws/live', { websocket: true }, (clientSocket: FastifyWs) => {
       let authedDevice: AuthenticatedDevice | null = null;
@@ -156,6 +171,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
       let activeVoice: LiveVoiceName = 'Orus';
       let activeTz = 'Asia/Riyadh';
       let activeSmartMode: 'deep' | 'fast' = 'fast';
+      let latestUserUtterance = '';
 
       const resolveToolCtx = () => {
         if (!authedDevice) return null;
@@ -171,6 +187,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
           db,
           accountId,
           config,
+          onTasksChanged,
           ...(authedDevice.kind === 'desktop' ? { directDesktopId: authedDevice.deviceId } : {}),
         };
       };
@@ -256,6 +273,9 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
           'fetch_inbox_summary',
         ]);
 
+        const toolStartedAt = Date.now();
+        const recordedVoiceSteps: RecordedToolStep[] = [];
+
         // Ultra-fast parallel execution when Gemini requests multiple independent read-only tools at once!
         if (calls.length > 1 && calls.every((c) => PARALLEL_SAFE_TOOLS.has(c.name))) {
           const parallelResults = await Promise.all(
@@ -271,6 +291,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
               });
               try {
                 const res = await executePcTool(toolCtx, call.name, { ...args, tz: activeTz });
+                recordedVoiceSteps.push({ tool: call.name, args, ok: res.ok, error: res.error });
                 sendJson(clientSocket, {
                   type: 'tool',
                   status: res.ok ? 'done' : 'failed',
@@ -290,6 +311,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
                 };
               } catch (err) {
                 const errMsg = err instanceof Error ? err.message : 'فشل تنفيذ الأداة';
+                recordedVoiceSteps.push({ tool: call.name, args, ok: false, error: errMsg });
                 sendJson(clientSocket, {
                   type: 'tool',
                   status: 'failed',
@@ -301,6 +323,15 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
               }
             })
           );
+          if (toolCtx.accountId && recordedVoiceSteps.length > 0 && latestUserUtterance) {
+            recordToolExecutionOutcome(
+              db,
+              toolCtx.accountId,
+              latestUserUtterance,
+              recordedVoiceSteps,
+              Date.now() - toolStartedAt
+            );
+          }
           if (!closed && parallelResults.length > 0) {
             sendToUpstream({
               toolResponse: {
@@ -382,6 +413,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
               label,
               error: res.error,
             });
+            recordedVoiceSteps.push({ tool: call.name, args, ok: res.ok, error: res.error });
 
             // Handle live UI screen reveal & multimodal screenshot vision cleanly
             let sanitizedResult: unknown = res.result ?? null;
@@ -468,6 +500,16 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
           }
         }
 
+        if (toolCtx.accountId && recordedVoiceSteps.length > 0 && latestUserUtterance) {
+          recordToolExecutionOutcome(
+            db,
+            toolCtx.accountId,
+            latestUserUtterance,
+            recordedVoiceSteps,
+            Date.now() - toolStartedAt
+          );
+        }
+
         if (!closed && responses.length > 0) {
           // Send captured PC screenshots as live visual frames so Gemini sees the screen natively
           for (const img of capturedImages) {
@@ -540,7 +582,17 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
             }
           }, 9_000);
 
-          ws.onopen = () => {
+          ws.onopen = async () => {
+            if (closed || ws !== upstream) return;
+            const liveToolCtx = resolveToolCtx();
+            const livePersona = liveToolCtx?.accountId
+              ? formatPersonaDirective(getPersonaAndTriggers(liveToolCtx.accountId, config).personaMode)
+              : '';
+            const liveLearning = formatLearningContextForPrompt(db, liveToolCtx?.accountId || '');
+            const liveSmartCtx = liveToolCtx
+              ? await buildSmartPcContextBlock(liveToolCtx, { force: true }).catch(() => '')
+              : '';
+            const liveCombinedCtx = [livePersona, liveLearning, liveSmartCtx].filter(Boolean).join('\n\n');
             if (closed || ws !== upstream) return;
             const generationConfig: Record<string, unknown> = {
               responseModalities: ['AUDIO'],
@@ -571,7 +623,7 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
                       tz,
                       Boolean(withTools && PC_TOOL_DECLARATIONS.length),
                       authedDevice?.kind === 'desktop' ? 'desktop' : 'phone',
-                      formatMemoriesForSystemPrompt(db, resolveToolCtx()?.accountId || '')
+                      liveCombinedCtx
                     ),
                   },
                 ],
@@ -644,6 +696,18 @@ export function registerLiveProxy(app: FastifyInstance, db: Db, hub: WsHub, conf
               }
 
               if (sc.inputTranscription?.text) {
+                const spokenChunk = sc.inputTranscription.text.trim();
+                if (spokenChunk) {
+                  latestUserUtterance = sc.inputTranscription.finished
+                    ? spokenChunk
+                    : `${latestUserUtterance} ${spokenChunk}`.trim().slice(-240);
+                }
+                if (sc.inputTranscription.finished && latestUserUtterance) {
+                  const accId = resolveToolCtx()?.accountId || '';
+                  if (accId) {
+                    void extractAndSaveAutoMemories(db, config, accId, latestUserUtterance).catch(() => {});
+                  }
+                }
                 sendJson(clientSocket, {
                   type: 'transcript',
                   role: 'user',

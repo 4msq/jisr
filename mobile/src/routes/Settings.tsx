@@ -38,6 +38,8 @@ import { StateBox } from '../components/AsyncState';
 import { AiSettingsCard } from '../components/AiSettingsCard';
 import { ProSettingsSection } from '../components/ProSettingsSection';
 import { JarvisControlSection } from '../components/JarvisControlSection';
+import { FreeCallSettingsCard } from '../components/FreeCallSettingsCard';
+import { SmartTriggersCard } from '../components/SmartTriggersCard';
 import { HomeOrderCard } from '../components/HomeOrderCard';
 
 interface HealthLinks {
@@ -422,15 +424,17 @@ export const SettingsPage: React.FC = () => {
         {serverSavedNote && <div className="badge badge-success">{serverSavedNote}</div>}
       </div>
 
+      <FreeCallSettingsCard />
+      <SmartTriggersCard />
       <JarvisControlSection />
       <ProSettingsSection />
 
       <div className="card col">
-        <h2 className="card-title">تذكيرات الاتصال</h2>
+        <h2 className="card-title">تفضيلات وسجل مكالمات جسر</h2>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/phone-setup')}>
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/phone-setup')}>
             <PhoneCall size={17} />
-            <span>تذكيرات الاتصال وتوثيق الرقم</span>
+            <span>ساعات الهدوء وتفضيلات التذكير</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={() => navigate('/calls')}>
             <History size={17} />

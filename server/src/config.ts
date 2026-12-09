@@ -2,9 +2,11 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const SERVER_ROOT = path.resolve(__dirname, '..');
+const currentDir =
+  typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+export const SERVER_ROOT = path.resolve(currentDir, '..');
 export const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(REPO_ROOT, 'data'));
 
 export interface ServerConfig {
   port: number;
@@ -36,6 +38,7 @@ export interface ServerConfig {
   tlsKey: string;
   devSelfSigned: boolean;
   mobileDistDir: string;
+  migrationsDir: string;
 }
 
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
@@ -54,7 +57,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     lanUrl,
     tailscaleUrl,
     lanHttpsPort,
-    databasePath: process.env.DATABASE_PATH || path.join(REPO_ROOT, 'data', 'jisr.sqlite'),
+    databasePath: process.env.DATABASE_PATH || path.join(DATA_DIR, 'jisr.sqlite'),
     defaultTimezone: process.env.DEFAULT_TIMEZONE || 'Asia/Riyadh',
     stunUrls: stunRaw.split(',').map((s) => s.trim()).filter(Boolean),
     turnUrls: turnRaw.split(',').map((s) => s.trim()).filter(Boolean),
@@ -79,7 +82,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     tlsCert: process.env.TLS_CERT || '',
     tlsKey: process.env.TLS_KEY || '',
     devSelfSigned: process.env.DEV_SELF_SIGNED === '1',
-    mobileDistDir: path.join(REPO_ROOT, 'mobile', 'dist'),
+    mobileDistDir: process.env.MOBILE_DIST_DIR || path.join(REPO_ROOT, 'mobile', 'dist'),
+    migrationsDir: process.env.MIGRATIONS_DIR || path.join(SERVER_ROOT, 'migrations'),
     ...overrides,
   };
 }

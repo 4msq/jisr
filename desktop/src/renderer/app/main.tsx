@@ -42,6 +42,7 @@ interface DesktopApi {
   setAutoLaunch: (enabled: boolean) => Promise<DesktopState>;
   setTheme: (theme: DesktopTheme) => Promise<DesktopState>;
   setAssistantFullControl: (enabled: boolean) => Promise<DesktopState>;
+  acceptFirstRunConsent: (assistantFullControl: boolean) => Promise<DesktopState>;
   getAiStatus: () => Promise<{ configured: boolean; textModel: string | null; liveModels: string[]; ttsModel: string | null }>;
   setAiKey: (apiKey: string) => Promise<{ ok: boolean; configured: boolean; textModel: string | null }>;
   confirmAssistantAction: (token: string, approve: boolean) => Promise<{ ok: boolean; reply?: AssistantMessageDto }>;
@@ -72,7 +73,35 @@ interface DesktopApi {
   pickAndAddFolder: () => Promise<DesktopState>;
   updateSharedFolders: (folders: DesktopState['sharedFolders']) => Promise<DesktopState>;
   pickAndSendFiles: (phoneId: string) => Promise<{ queued: number }>;
+  getUpdateStatus: () => Promise<UpdateStatusInfo>;
+  checkForUpdates: () => Promise<UpdateStatusInfo>;
+  installUpdateNow: () => Promise<boolean>;
+  getTailscaleStatus: () => Promise<TailscaleStatusInfo | null>;
+  refreshTailscale: () => Promise<TailscaleStatusInfo | null>;
+  installTailscale: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
+  loginTailscale: () => Promise<{ ok: boolean; authUrl?: string; error?: string }>;
   onEvent: (cb: (event: string, payload: unknown) => void) => () => void;
+}
+
+interface TailscaleStatusInfo {
+  phase: 'not_installed' | 'logged_out' | 'connected' | 'installing' | 'logging_in' | 'error';
+  installed: boolean;
+  exePath: string | null;
+  ip: string | null;
+  dnsName: string | null;
+  tailscaleUrl: string | null;
+  authUrl: string | null;
+  message: string;
+  checkedAt: string;
+}
+
+interface UpdateStatusInfo {
+  version: string;
+  phase: 'idle' | 'dev' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+  message: string;
+  availableVersion?: string;
+  percent?: number;
+  lastCheckedAt?: string;
 }
 
 interface PairingSession {
@@ -93,6 +122,7 @@ interface DesktopState {
   autoLaunch?: boolean;
   theme?: DesktopTheme;
   assistantFullControl?: boolean;
+  firstRunConsentAccepted?: boolean;
   winDownloadsEnabled?: boolean;
   winDownloadsDir?: string;
   isTestMode?: boolean;
@@ -174,6 +204,12 @@ const App: React.FC = () => {
   const [aiKeyInput, setAiKeyInput] = useState('');
   const [aiKeySaving, setAiKeySaving] = useState(false);
   const [aiKeyNotice, setAiKeyNotice] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatusInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [tailscaleInfo, setTailscaleInfo] = useState<TailscaleStatusInfo | null>(null);
+  const [tailscaleSkipped, setTailscaleSkipped] = useState(false);
+  const [tailscaleBusy, setTailscaleBusy] = useState(false);
+  const [consentFullControl, setConsentFullControl] = useState(true);
 
   const applyDocTheme = (th?: DesktopTheme) => {
     const root = document.documentElement;
@@ -225,7 +261,17 @@ const App: React.FC = () => {
 
   useEffect(() => {
     void load();
+    void window.jisrDesktop.getUpdateStatus().then(setUpdateInfo).catch(() => {});
+    void window.jisrDesktop.getTailscaleStatus().then(setTailscaleInfo).catch(() => {});
     return window.jisrDesktop.onEvent((ev, payload) => {
+      if (ev === 'updater:status') {
+        setUpdateInfo(payload as UpdateStatusInfo);
+        return;
+      }
+      if (ev === 'tailscale:status') {
+        setTailscaleInfo(payload as TailscaleStatusInfo);
+        return;
+      }
       if (ev === 'state:refresh') {
         const next = payload as DesktopState;
         setState(next);
@@ -365,6 +411,67 @@ const App: React.FC = () => {
 
   return (
     <div className="win-shell">
+      {!state.firstRunConsentAccepted && !state.isTestMode && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="موافقة أول تشغيل"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(2, 6, 23, 0.82)',
+            backdropFilter: 'blur(8px)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: 20,
+          }}
+        >
+          <div className="card col" style={{ maxWidth: 520, width: '100%', gap: 14 }}>
+            <h2 style={{ margin: 0 }}>مرحبًا بك في جسر (Jisr) — إشعار الأمان والتحكم</h2>
+            <p className="sub" style={{ margin: 0, lineHeight: 1.7 }}>
+              يتيح تطبيق <strong>جسر</strong> التحكم بهذا الكمبيوتر (عرض الشاشة، لوحة المفاتيح والماوس، إدارة الملفات، وتنفيذ أوامر المساعد الذكي) حصريًا للأجهزة التي تقترن بها وتوافق عليها برمز التحقق (SAS).
+            </p>
+            <div className="item-box">
+              <div className="sub" style={{ lineHeight: 1.6 }}>
+                • جميع البيانات والشهادات تُحفظ محليًا على جهازك فقط.
+                <br />• يمكنك إيقاف أي جلسة تحكم فورًا عبر <strong className="ltr">Ctrl + Alt + Shift + X</strong>.
+                <br />• يمكنك تغيير أو إيقاف أي صلاحية في أي وقت من إعدادات الكمبيوتر.
+              </div>
+            </div>
+            <label className="row" style={{ cursor: 'pointer', alignItems: 'flex-start', gap: 10 }}>
+              <input
+                type="checkbox"
+                checked={consentFullControl}
+                onChange={(e) => setConsentFullControl(e.target.checked)}
+                style={{ marginTop: 4 }}
+              />
+              <span>
+                <strong>تفعيل الصلاحية الكاملة للمساعد الذكي</strong> (تشغيل الأوامر والملفات والنوافذ — يمكنك إيقافها بنقرة واحدة الآن أو لاحقًا)
+              </span>
+            </label>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setConsentFullControl(false);
+                  void window.jisrDesktop.acceptFirstRunConsent(false).then(setState);
+                }}
+              >
+                المتابعة بدون صلاحية كاملة للمساعد
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => void window.jisrDesktop.acceptFirstRunConsent(consentFullControl).then(setState)}
+              >
+                أوافق وأبدأ استخدام جسر
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <aside className="win-sidebar" aria-label="التنقل الرئيسي">
         <div className="win-brand">
           <img src={jisrLogo} alt="" width={34} height={34} style={{ borderRadius: 9, display: 'block' }} />
@@ -839,6 +946,98 @@ const App: React.FC = () => {
                 </div>
               )}
             </section>
+
+            {tailscaleInfo && !(tailscaleInfo.phase === 'not_installed' && tailscaleSkipped) && (
+              <section className="card col">
+                <div className="row-between">
+                  <div>
+                    <h2 style={{ margin: 0 }}>ربط فوري عبر Tailscale</h2>
+                    <div className="sub">{tailscaleInfo.message}</div>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    {tailscaleInfo.phase === 'connected' && (
+                      <span className="badge ok">متصل</span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={tailscaleBusy}
+                      onClick={() => {
+                        setTailscaleBusy(true);
+                        void window.jisrDesktop
+                          .refreshTailscale()
+                          .then((st) => {
+                            if (st) setTailscaleInfo(st);
+                          })
+                          .finally(() => setTailscaleBusy(false));
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>تحديث</span>
+                    </button>
+                  </div>
+                </div>
+
+                {tailscaleInfo.phase === 'not_installed' && (
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={tailscaleBusy}
+                      onClick={() => {
+                        setTailscaleBusy(true);
+                        void window.jisrDesktop
+                          .installTailscale()
+                          .finally(() => setTailscaleBusy(false));
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>تثبيت Tailscale تلقائيًا</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setTailscaleSkipped(true)}
+                    >
+                      تخطي
+                    </button>
+                  </div>
+                )}
+
+                {tailscaleInfo.phase === 'logged_out' && (
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={tailscaleBusy}
+                      onClick={() => {
+                        setTailscaleBusy(true);
+                        void window.jisrDesktop
+                          .loginTailscale()
+                          .finally(() => setTailscaleBusy(false));
+                      }}
+                    >
+                      <ExternalLink size={14} />
+                      <span>تسجيل الدخول إلى Tailscale</span>
+                    </button>
+                  </div>
+                )}
+
+                {tailscaleInfo.phase === 'connected' && tailscaleInfo.tailscaleUrl && (
+                  <div className="item-box">
+                    <div className="sub">الرابط الخارجي الدائم للجوال (عبر Tailscale):</div>
+                    <strong className="ltr" style={{ display: 'block', marginTop: 4 }}>
+                      {tailscaleInfo.tailscaleUrl}
+                    </strong>
+                    {tailscaleInfo.dnsName && (
+                      <div className="sub ltr" style={{ marginTop: 4 }}>
+                        MagicDNS: https://{tailscaleInfo.dnsName}:3457
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
 
@@ -865,6 +1064,54 @@ const App: React.FC = () => {
               <div className="sub">
                 اختصار الإيقاف الفوري لأي جلسة تحكم نشطة: <strong className="ltr">Ctrl + Alt + Shift + X</strong>
               </div>
+            </section>
+
+            <section className="card col">
+              <div className="row-between">
+                <div>
+                  <h2 style={{ margin: 0 }}>تحديثات تطبيق جسر</h2>
+                  <div className="sub">
+                    الإصدار الحالي: <strong className="ltr">v{updateInfo?.version || '0.1.0'}</strong>
+                    {updateInfo?.availableVersion ? ` · متوفر: v${updateInfo.availableVersion}` : ''}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  {updateInfo?.phase === 'downloaded' && (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      onClick={() => void window.jisrDesktop.installUpdateNow()}
+                    >
+                      إعادة التشغيل للتثبيت
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={checkingUpdate || updateInfo?.phase === 'checking' || updateInfo?.phase === 'downloading'}
+                    onClick={() => {
+                      setCheckingUpdate(true);
+                      void window.jisrDesktop
+                        .checkForUpdates()
+                        .then((st) => {
+                          if (st) setUpdateInfo(st);
+                        })
+                        .finally(() => setCheckingUpdate(false));
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>{checkingUpdate || updateInfo?.phase === 'checking' ? 'جارٍ التحقق…' : 'التحقق من التحديثات'}</span>
+                  </button>
+                </div>
+              </div>
+              <div className="sub">
+                {updateInfo?.message || 'التحقق التلقائي من GitHub Releases مفعّل عند الإقلاع وكل 4 ساعات.'}
+              </div>
+              {updateInfo?.phase === 'downloading' && typeof updateInfo.percent === 'number' && (
+                <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.min(100, Math.max(0, updateInfo.percent))}%`, height: '100%', background: '#38bdf8', transition: 'width 200ms ease' }} />
+                </div>
+              )}
             </section>
 
             <section className="card col">

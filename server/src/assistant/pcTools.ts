@@ -21,6 +21,10 @@ import { upsertGuardSettings } from '../routes/guard.js';
 import { runBackgroundWebAgent } from './webAgent.js';
 import { fetchRecentEmails, getMailConfig } from '../mail/mailClient.js';
 import { approveAndSendEmailDraft, createEmailDraft } from '../routes/mail.js';
+import { listLearnedKnowledge, saveExplicitLearnedSkill } from './learning.js';
+import { dispatchFreeInteractiveCall } from '../calls/freeCallProvider.js';
+import { startBackgroundMission } from './missionRunner.js';
+import { savePersonaMode } from '../routes/triggers.js';
 
 export interface PcToolContext {
   hub: WsHub;
@@ -28,6 +32,7 @@ export interface PcToolContext {
   accountId: string;
   config: ServerConfig;
   directDesktopId?: string;
+  onTasksChanged?: (accountId: string, taskIds?: string[]) => void;
 }
 
 export interface PcToolExecutionResult {
@@ -309,6 +314,18 @@ export function getToolArabicLabel(name: string, args: Record<string, unknown> =
       return 'تنفيذ سلسلة أوامر مجمّعة على الكمبيوتر';
     case 'schedule_pc_timer':
       return `مؤقت ذكي على الكمبيوتر (${String(args.action || '')})`;
+    case 'save_learned_skill':
+      return `تعلّم مهارة جديدة: ${String(args.triggerPhrase || '')}`;
+    case 'list_learned_knowledge':
+      return 'عرض ما تعلّمه جسر عنك وعن كمبيوترك';
+    case 'call_me_now':
+      return `الاتصال بجوال المستخدم: ${String(args.topic || 'تنبيه من جسر')}`;
+    case 'highlight_on_screen':
+      return `التأشير على شاشة الكمبيوتر: ${String(args.label || 'العنصر المطلوب')}`;
+    case 'start_background_mission':
+      return `إطلاق مهمة خلفية مستقلة: ${String(args.goal || '').slice(0, 50)}`;
+    case 'set_persona_mode':
+      return `تغيير وضع شخصية جسر إلى ${args.mode === 'pilot' ? 'الطيار السريع' : args.mode === 'engineer' ? 'المهندس الخبير' : 'المتوازن'}`;
     case 'media_control':
       return 'التحكم بالوسائط';
     case 'clipboard_get':
@@ -682,7 +699,8 @@ export const PC_TOOL_DECLARATIONS: Array<{ name: string; description: string; pa
   },
   {
     name: 'create_task',
-    description: 'Create an appointment or flexible task in the Jisr app calendar/tasks.',
+    description:
+      'Create an appointment, reminder, or flexible task in the Jisr app calendar/tasks. IMPORTANT: Whenever the user asks to be called or asks for a reminder with a call (e.g. «ذكّرني الساعة X», «سو لي تذكير وفعّل الاتصال», «اتصل فيني الساعة X»), you MUST set reminderType="call" and reminderOffsetMin=0 (exact time) unless they explicitly requested N minutes before!',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -691,8 +709,15 @@ export const PC_TOOL_DECLARATIONS: Array<{ name: string; description: string; pa
         date: { type: 'STRING', description: 'YYYY-MM-DD date' },
         startTime: { type: 'STRING', description: 'Optional HH:mm 24-hour start time' },
         durationMin: { type: 'INTEGER', description: 'Duration in minutes (default 30)' },
-        reminderType: { type: 'STRING', enum: ['none', 'notification', 'call'] },
-        reminderOffsetMin: { type: 'INTEGER', description: 'Minutes before start (default 15)' },
+        reminderType: {
+          type: 'STRING',
+          enum: ['none', 'notification', 'call'],
+          description: 'Set to "call" whenever the user asks for a call reminder or to enable calling',
+        },
+        reminderOffsetMin: {
+          type: 'INTEGER',
+          description: 'Minutes before start to ring (default 0 = ring at exact startTime; only set > 0 if user explicitly asked e.g. 15 min before)',
+        },
       },
       required: ['title', 'date'],
     },
@@ -975,7 +1000,7 @@ export const PC_TOOL_DECLARATIONS: Array<{ name: string; description: string; pa
   {
     name: 'control_jisr_app',
     description:
-      'Full self-control over the Jisr Windows desktop application itself: move/reposition the floating wake-word pill ("voice_pill" / النقطة العائمة أو شارة الاستماع), the transparent Jarvis Overlay HUD ("jarvis_hud" / لوحة جارفيس), or the main Jisr window ("main_window" / نافذة جسر) to ANY screen corner/edge/center, exact (x,y) coordinates, or any monitor (1, 2, ...); show/hide/minimize/maximize/focus them; adjust transparency opacity (0.25..1.0); toggle always-on-top; switch dark/light theme; toggle wake-word; or reset layout.',
+      'Full self-control over the Jisr Windows desktop application itself: move/reposition the floating wake-word pill ("voice_pill" / النقطة العائمة أو شارة الاستماع), the transparent Jisr Overlay HUD ("jarvis_hud" / لوحة جسر), or the main Jisr window ("main_window" / نافذة جسر) to ANY screen corner/edge/center, exact (x,y) coordinates, or any monitor (1, 2, ...); show/hide/minimize/maximize/focus them; adjust transparency opacity (0.25..1.0); toggle always-on-top; switch dark/light theme; toggle wake-word; or reset layout.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -1148,6 +1173,104 @@ export const PC_TOOL_DECLARATIONS: Array<{ name: string; description: string; pa
       required: ['action'],
     },
   },
+  {
+    name: 'save_learned_skill',
+    description:
+      'Permanently teach Jisr a custom reusable workflow/skill (e.g. when the user says "لما أقول لك جهّز البث، افتح OBS ويوتيوب واضبط الصوت 60%"). Stored in SQLite and recalled automatically in all future voice & text sessions.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        triggerPhrase: { type: 'STRING', description: 'The phrase/command that triggers this learned skill' },
+        summaryAr: { type: 'STRING', description: 'Short Arabic description of what the skill does' },
+        steps: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              tool: { type: 'STRING', description: 'Tool name to execute (e.g. launch_app, open_url, volume_control, run_shell)' },
+              args: { type: 'OBJECT', description: 'Tool arguments object' },
+            },
+            required: ['tool'],
+          },
+          description: 'Ordered tool steps to remember',
+        },
+      },
+      required: ['triggerPhrase', 'summaryAr', 'steps'],
+    },
+  },
+  {
+    name: 'list_learned_knowledge',
+    description:
+      'Inspect everything Jisr has learned so far: personal memories, proven winning PC procedures/skills, and past execution lessons.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'call_me_now',
+    description:
+      'Ring the user on their iPhone immediately (or after delayMinutes) via Free Interactive Call (Telegram voice call + Bark 30s Critical Ring + In-App Incoming Call screen) so they can answer and talk to Jisr live with full AI intelligence & PC control.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        topic: {
+          type: 'STRING',
+          description: 'The reminder or alert message Jisr will speak when calling the user',
+        },
+        delayMinutes: {
+          type: 'NUMBER',
+          description: 'Optional minutes to wait before calling (0 or omitted = call immediately)',
+        },
+      },
+      required: ['topic'],
+    },
+  },
+  {
+    name: 'highlight_on_screen',
+    description:
+      'Draw a pixel-accurate glowing click-through spotlight frame + animated arrow + Arabic label directly on the Windows screen. BEST PRACTICE: ALWAYS pass targetText (the exact visible button/tab/menu label, e.g. "Export", "Save", "تصدير", "إعدادات") so Windows UI Automation locks onto the EXACT 1-pixel bounding box! Only use x/y (1280x720 screenshot coordinates) as fallback if the element has no text label.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', enum: ['highlight', 'island', 'clear'], description: 'highlight a box, show island pill, or clear' },
+        targetText: { type: 'STRING', description: 'Exact visible label/name of the UI button, tab, input, or menu to lock onto with 1-pixel UIA accuracy' },
+        targetWindow: { type: 'STRING', description: 'Optional window title to focus before locating targetText' },
+        x: { type: 'NUMBER', description: 'Fallback center X coordinate in 1280x720 screenshot space (only if targetText is not available)' },
+        y: { type: 'NUMBER', description: 'Fallback center Y coordinate in 1280x720 screenshot space (only if targetText is not available)' },
+        width: { type: 'NUMBER', description: 'Fallback box width in screenshot pixels (default 120)' },
+        height: { type: 'NUMBER', description: 'Fallback box height in screenshot pixels (default 46)' },
+        label: { type: 'STRING', description: 'Short Arabic callout label shown with the arrow above/below the highlight or inside the Dynamic Island' },
+        durationMs: { type: 'INTEGER', description: 'Duration in ms before auto-fade (default 8000)' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'start_background_mission',
+    description:
+      'Launch an autonomous multi-step background mission on the Windows PC (e.g. organizing folders, summarizing files, running batch workflows) so the user can lock their phone and get live progress + optional interactive call when finished.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        goal: { type: 'STRING', description: 'Detailed description of the multi-step mission to execute autonomously' },
+        notifyByCall: { type: 'BOOLEAN', description: 'If true, call the user via Jisr Interactive Call when the mission finishes' },
+      },
+      required: ['goal'],
+    },
+  },
+  {
+    name: 'set_persona_mode',
+    description:
+      'Switch Jisr thinking/persona mode: "pilot" (ultra-short 2-word replies & instant execution), "balanced" (normal friendly), or "engineer" (deep analysis, detailed code & expert advice).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        mode: { type: 'STRING', enum: ['pilot', 'balanced', 'engineer'] },
+      },
+      required: ['mode'],
+    },
+  },
 ];
 
 interface ScheduledPcTimer {
@@ -1261,12 +1384,25 @@ export async function executePcTool(
       typeof args.startTime === 'string' && /^\d{2}:\d{2}$/.test(args.startTime) ? args.startTime : null;
     const kind = args.kind === 'flexible' || !startTime ? 'flexible' : 'appointment';
     const durationMin = typeof args.durationMin === 'number' && args.durationMin > 0 ? Math.round(args.durationMin) : 30;
-    const reminderType =
-      args.reminderType === 'call' || args.reminderType === 'notification' ? args.reminderType : 'none';
-    const reminderOffsetMin =
+    const explicitReminderType =
+      args.reminderType === 'call' || args.reminderType === 'notification' || args.reminderType === 'none'
+        ? args.reminderType
+        : null;
+    const inferredCall = !explicitReminderType && startTime && /(اتصال|اتصل|مكالمة|رن|call)/i.test(title);
+    const reminderType: 'none' | 'notification' | 'call' = explicitReminderType ?? (inferredCall ? 'call' : 'none');
+
+    let reminderOffsetMin =
       typeof args.reminderOffsetMin === 'number' && args.reminderOffsetMin >= 0
         ? Math.round(args.reminderOffsetMin)
-        : 15;
+        : 0;
+    if (startTime && reminderOffsetMin > 0) {
+      const startDt = DateTime.fromISO(`${date}T${startTime}`, { zone: tz });
+      const nowLocal = DateTime.now().setZone(tz);
+      if (startDt.isValid && startDt.minus({ minutes: reminderOffsetMin }) < nowLocal && startDt >= nowLocal.minus({ seconds: 30 })) {
+        // Don't schedule a call in the past when the user sets a short-horizon reminder!
+        reminderOffsetMin = 0;
+      }
+    }
     const nowIso = new Date().toISOString();
 
     const task: TaskRecord = {
@@ -1293,6 +1429,7 @@ export async function executePcTool(
       deletedAt: null,
     };
     saveTaskDirect(ctx.db, task);
+    ctx.onTasksChanged?.(ctx.accountId, [task.id]);
     ctx.hub.sendToAccountAllDevices(ctx.accountId, { type: 'tasks.changed', seq: getCurrentTaskSeq(ctx.db) });
     return {
       ok: true,
@@ -1303,6 +1440,9 @@ export async function executePcTool(
         dateAr: formatArabicDate(task.date, tz),
         startTime: task.startTime,
         durationMin: task.durationMin,
+        reminderType,
+        reminderOffsetMin,
+        callScheduled: reminderType === 'call',
       },
     };
   }
@@ -2395,6 +2535,130 @@ export async function executePcTool(
           firesAt,
         },
       };
+    }
+
+    case 'save_learned_skill': {
+      const triggerPhrase = String(args.triggerPhrase || '').trim();
+      const summaryAr = String(args.summaryAr || '').trim();
+      const rawSteps = Array.isArray(args.steps) ? (args.steps as Array<{ tool?: string; args?: Record<string, unknown> }>) : [];
+      if (!triggerPhrase || !summaryAr) {
+        return { ok: false, error: 'حدد عبارة التفعيل ووصف المهارة المطلوب تعلمها' };
+      }
+      const saved = saveExplicitLearnedSkill(ctx.db, ctx.accountId, {
+        triggerPhrase,
+        summaryAr,
+        steps: rawSteps.map((s) => ({ tool: String(s.tool || ''), args: s.args })),
+      });
+      if (!saved) return { ok: false, error: 'تعذر حفظ المهارة المتعلمة' };
+      return { ok: true, result: saved };
+    }
+
+    case 'list_learned_knowledge': {
+      const knowledge = listLearnedKnowledge(ctx.db, ctx.accountId);
+      return {
+        ok: true,
+        result: {
+          memoriesCount: knowledge.memories.length,
+          proceduresCount: knowledge.procedures.length,
+          lessonsCount: knowledge.lessons.length,
+          ...knowledge,
+        },
+      };
+    }
+
+    case 'call_me_now': {
+      const topic = String(args.topic || 'تنبيه من جسر').trim();
+      const delayMinutes = Math.max(0, Math.min(720, Number(args.delayMinutes ?? 0)));
+      if (delayMinutes > 0) {
+        const delayMs = Math.round(delayMinutes * 60_000);
+        const firesAt = new Date(Date.now() + delayMs).toISOString();
+        const timerId = `fcall_tmr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const handle = setTimeout(() => {
+          activePcTimers.delete(timerId);
+          void dispatchFreeInteractiveCall({
+            accountId: ctx.accountId,
+            topic,
+            reason: 'reminder',
+            config: ctx.config,
+            hub: ctx.hub,
+          }).catch(() => {});
+        }, delayMs);
+        handle.unref?.();
+        activePcTimers.set(timerId, {
+          id: timerId,
+          accountId: ctx.accountId,
+          action: 'call_me_now',
+          target: topic,
+          firesAt,
+          handle,
+        });
+        return { ok: true, result: { scheduled: true, timerId, delayMinutes, firesAt, topic } };
+      }
+
+      const res = await dispatchFreeInteractiveCall({
+        accountId: ctx.accountId,
+        topic,
+        reason: 'direct',
+        config: ctx.config,
+        hub: ctx.hub,
+      });
+      return { ok: res.ok, result: res };
+    }
+
+    case 'highlight_on_screen': {
+      const action = (['highlight', 'island', 'clear'].includes(String(args.action))
+        ? String(args.action)
+        : 'highlight') as 'highlight' | 'island' | 'clear';
+      const labelStr = typeof args.label === 'string' ? args.label.trim() : undefined;
+      let targetText = typeof args.targetText === 'string' && args.targetText.trim() ? args.targetText.trim() : undefined;
+      // If the model passed label (e.g. "لعبة Palworld هنا" or "زر التصدير هنا") without targetText,
+      // automatically extract the core target name so 1-pixel UIA + Windows OCR locks onto it accurately!
+      if (!targetText && labelStr && action === 'highlight') {
+        const cleaned = labelStr
+          .replace(/(?:لعبة|لعبه|برنامج|تطبيق|زر|أيقونة|ايقونة|ايقونه|ملف|مجلد|خانة|خانه|قائمة|قائمه|هنا|هذا|هذه|تجد|موجود|موجودة|اضغط|على|في|ال|▲|▼)/g, ' ')
+          .replace(/[«»"'()،,:!?.-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned.length >= 2) targetText = cleaned;
+      }
+      return sendPcCmd(ctx, {
+        kind: 'screen_overlay',
+        action,
+        targetText,
+        targetWindow: typeof args.targetWindow === 'string' ? args.targetWindow : undefined,
+        x: typeof args.x === 'number' ? args.x : undefined,
+        y: typeof args.y === 'number' ? args.y : undefined,
+        width: typeof args.width === 'number' ? args.width : undefined,
+        height: typeof args.height === 'number' ? args.height : undefined,
+        coordSpace: 'screenshot',
+        anchor: 'center',
+        label: labelStr,
+        durationMs: typeof args.durationMs === 'number' ? args.durationMs : undefined,
+        commandId,
+      });
+    }
+
+    case 'start_background_mission': {
+      const goal = String(args.goal || '').trim();
+      if (!goal) return { ok: false, error: 'وصف المهمة الخلفية مطلوب' };
+      const mission = startBackgroundMission({
+        db: ctx.db,
+        hub: ctx.hub,
+        config: ctx.config,
+        accountId: ctx.accountId,
+        goal,
+        notifyByCall: Boolean(args.notifyByCall),
+      });
+      return { ok: true, result: { missionId: mission.id, status: mission.status, goal: mission.goal } };
+    }
+
+    case 'set_persona_mode': {
+      const mode = (args.mode === 'pilot' || args.mode === 'engineer' ? args.mode : 'balanced') as
+        | 'pilot'
+        | 'balanced'
+        | 'engineer';
+      const saved = savePersonaMode(ctx.accountId, mode, ctx.config);
+      return { ok: true, result: { personaMode: saved.personaMode } };
     }
 
     case 'power_action': {

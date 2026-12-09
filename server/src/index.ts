@@ -70,9 +70,34 @@ async function main() {
   console.log(`Jisr server listening on ${config.publicUrl} (port ${config.port})`);
   void prewarmGeminiModels(config);
 
+  let lanProxy: https.Server | null = null;
   if (config.lanHttpsPort > 0 && !config.devSelfSigned) {
-    startLanHttpsProxy(config.port, config.lanHttpsPort);
+    lanProxy = startLanHttpsProxy(config.port, config.lanHttpsPort);
   }
+
+  let shuttingDown = false;
+  const gracefulShutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      if (lanProxy) {
+        await new Promise<void>((resolve) => lanProxy!.close(() => resolve()));
+      }
+      await app.close();
+    } catch {
+      // ignore shutdown errors
+    } finally {
+      process.exit(0);
+    }
+  };
+
+  process.on('SIGTERM', () => void gracefulShutdown());
+  process.on('SIGINT', () => void gracefulShutdown());
+  process.on('message', (msg) => {
+    if (msg && typeof msg === 'object' && (msg as { type?: string }).type === 'shutdown') {
+      void gracefulShutdown();
+    }
+  });
 }
 
 main().catch((err) => {

@@ -1,17 +1,48 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import webpush from 'web-push';
 import type { Db } from './db.js';
-import type { ServerConfig } from './config.js';
+import { DATA_DIR, type ServerConfig } from './config.js';
+
+const VAPID_FILE = path.join(DATA_DIR, 'vapid-keys.json');
+
+function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } | null {
+  try {
+    if (fs.existsSync(VAPID_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8')) as {
+        publicKey?: string;
+        privateKey?: string;
+      };
+      if (parsed.publicKey && parsed.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+      }
+    }
+    const keys = webpush.generateVAPIDKeys();
+    fs.mkdirSync(path.dirname(VAPID_FILE), { recursive: true });
+    fs.writeFileSync(VAPID_FILE, JSON.stringify(keys, null, 2), 'utf8');
+    return keys;
+  } catch {
+    return null;
+  }
+}
 
 export class PushService {
   private configured = false;
 
   constructor(private db: Db, config: ServerConfig) {
-    if (config.vapidPublicKey && config.vapidPrivateKey) {
-      webpush.setVapidDetails(
-        config.vapidSubject || 'mailto:admin@example.com',
-        config.vapidPublicKey,
-        config.vapidPrivateKey
-      );
+    let pub = config.vapidPublicKey;
+    let priv = config.vapidPrivateKey;
+    if ((!pub || !priv) && process.env.VITEST !== 'true') {
+      const generated = loadOrCreateVapidKeys();
+      if (generated) {
+        pub = generated.publicKey;
+        priv = generated.privateKey;
+        config.vapidPublicKey = pub;
+        config.vapidPrivateKey = priv;
+      }
+    }
+    if (pub && priv) {
+      webpush.setVapidDetails(config.vapidSubject || 'mailto:jisr@local.app', pub, priv);
       this.configured = true;
     }
   }
@@ -20,7 +51,10 @@ export class PushService {
     return this.configured;
   }
 
-  async sendToDevice(deviceId: string, payload: { title: string; body: string; url?: string }) {
+  async sendToDevice(
+    deviceId: string,
+    payload: { title: string; body: string; url?: string; tag?: string; vibrate?: number[] }
+  ) {
     if (!this.configured) return 0;
     const subs = this.db
       .prepare('SELECT id, endpoint, keys_json FROM push_subscriptions WHERE device_id = ?')
@@ -45,7 +79,10 @@ export class PushService {
     return sent;
   }
 
-  async sendToAccountPhones(accountId: string, payload: { title: string; body: string; url?: string }) {
+  async sendToAccountPhones(
+    accountId: string,
+    payload: { title: string; body: string; url?: string; tag?: string; vibrate?: number[] }
+  ) {
     if (!this.configured) return 0;
     const phones = this.db
       .prepare(`SELECT id FROM devices WHERE account_id = ? AND kind = 'phone' AND revoked_at IS NULL`)

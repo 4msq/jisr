@@ -8,6 +8,7 @@ import { LiquidHeader } from '../ui/LiquidHeader';
 import { LiquidTabBar } from '../ui/LiquidTabBar';
 import { GlobalTransferSheet } from './GlobalTransferSheet';
 import { GlobalAlertToast } from './GlobalAlertToast';
+import { GlobalIncomingCallOverlay } from './GlobalIncomingCallOverlay';
 import { useScrollCollapse } from '../ui/useScrollCollapse';
 import { useSwipeBack } from '../ui/useSwipeBack';
 
@@ -175,6 +176,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <LiquidTabBar compact={isTabBarCompact} />
       <GlobalAlertToast />
       <GlobalTransferSheet />
+      <GlobalIncomingCallOverlay />
     </div>
   );
 };

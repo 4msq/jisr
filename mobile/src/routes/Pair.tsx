@@ -45,6 +45,7 @@ export const PairPage: React.FC = () => {
   const [discoverLoading, setDiscoverLoading] = useState(true);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [directTargetId, setDirectTargetId] = useState<string | null>(null);
+  const [preferredTailscaleUrl, setPreferredTailscaleUrl] = useState<string | null>(null);
 
   const [linkInput, setLinkInput] = useState('');
   const [phoneName, setPhoneName] = useState('جوالي');
@@ -143,6 +144,33 @@ export const PairPage: React.FC = () => {
       clearInterval(timer);
     };
   }, [status, claimInfo]);
+
+  // Auto-prefer Tailscale permanent URL when phone is in the same tailnet
+  useEffect(() => {
+    let active = true;
+    void fetch(resolveApiUrl('/api/health'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then(async (h: { tailscaleUrl?: string | null } | null) => {
+        if (!active || !h?.tailscaleUrl) return;
+        const tsUrl = h.tailscaleUrl.replace(/\/+$/, '');
+        if (window.location.origin.replace(/\/+$/, '') === tsUrl) return;
+        try {
+          const ctrl = new AbortController();
+          const t = window.setTimeout(() => ctrl.abort(), 2000);
+          const probe = await fetch(`${tsUrl}/api/health`, { signal: ctrl.signal });
+          window.clearTimeout(t);
+          if (active && probe.ok) {
+            setPreferredTailscaleUrl(tsUrl);
+          }
+        } catch {
+          // Not on same tailnet — stay on LAN fallback silently
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Reconnect WS & sync fresh devices immediately upon pairing approval, and auto-navigate home
   useEffect(() => {
@@ -327,6 +355,28 @@ export const PairPage: React.FC = () => {
 
         {(status === 'idle' || status === 'claiming' || status === 'error') && (
           <>
+            {preferredTailscaleUrl && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: 12,
+                  borderColor: 'rgba(56, 189, 248, 0.45)',
+                  background: 'rgba(14, 165, 233, 0.08)',
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>تم اكتشاف رابط Tailscale الدائم</div>
+                <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>
+                  جوالك متصل بنفس شبكة Tailscale — يُفضّل الإقران عبر الرابط الدائم ليعمل من أي مكان:
+                </div>
+                <a
+                  href={`${preferredTailscaleUrl}/pair${window.location.hash || ''}`}
+                  className="btn btn-primary"
+                  style={{ display: 'inline-flex', textDecoration: 'none' }}
+                >
+                  الانتقال إلى رابط Tailscale الدائم
+                </a>
+              </div>
+            )}
             <div className="ios-segmented" role="tablist" aria-label="طريقة الربط">
               <button
                 type="button"

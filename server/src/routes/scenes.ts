@@ -31,7 +31,7 @@ const BUILTIN_SCENES: Array<{
     slug: 'work',
     name: 'وضع الشغل',
     icon: 'briefcase',
-    description: 'يفتح VS Code والمتصفح، يضبط الصوت على 35%، ويُظهر لوحة جارفيس',
+    description: 'يفتح VS Code والمتصفح، يضبط الصوت على 35%، ويُظهر لوحة جسر',
     steps: [
       { kind: 'launch_app', app: 'code' },
       { kind: 'launch_app', app: 'browser' },
@@ -245,7 +245,7 @@ export async function executeJarvisScene(
       } else if (step.kind === 'toggle_hud') {
         const res = await sendCmd({ kind: 'toggle_jarvis_hud', visible: step.visible });
         if (res.ok) stepsSucceeded++;
-        details.push({ kind: step.kind, ok: res.ok, note: step.visible ? 'إظهار لوحة جارفيس' : 'إخفاء لوحة جارفيس' });
+        details.push({ kind: step.kind, ok: res.ok, note: step.visible ? 'إظهار لوحة جسر' : 'إخفاء لوحة جسر' });
       }
     } catch (err) {
       details.push({ kind: step.kind, ok: false, note: err instanceof Error ? err.message : 'خطأ' });

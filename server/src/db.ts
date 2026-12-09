@@ -18,7 +18,10 @@ export function openDatabase(dbPath: string): Db {
   return db;
 }
 
-export function runMigrations(db: Db, migrationsDir = path.join(SERVER_ROOT, 'migrations')): string[] {
+export function runMigrations(
+  db: Db,
+  migrationsDir = process.env.MIGRATIONS_DIR || path.join(SERVER_ROOT, 'migrations')
+): string[] {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       filename TEXT PRIMARY KEY,

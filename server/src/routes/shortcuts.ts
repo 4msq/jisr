@@ -115,7 +115,7 @@ export function registerShortcutRoutes(app: FastifyInstance, db: Db, hub: WsHub,
   app.get('/api/shortcuts/status', { preHandler: requireAccount }, async (req) => {
     const accountId = req.device!.accountId!;
     const info = getOrMintShortcutToken(db, accountId, false);
-    const baseUrl = (config.lanUrl || config.publicUrl || `http://127.0.0.1:${config.port}`).replace(/\/+$/, '');
+    const baseUrl = (config.tailscaleUrl || config.lanUrl || config.publicUrl || `http://127.0.0.1:${config.port}`).replace(/\/+$/, '');
     const endpointUrl = `${baseUrl}/api/shortcuts/run`;
     const downloadUrl = `${baseUrl}/api/shortcuts/download?key=${encodeURIComponent(info.token)}`;
     return {
@@ -175,7 +175,7 @@ export function registerShortcutRoutes(app: FastifyInstance, db: Db, hub: WsHub,
     if (!authed) {
       return reply.code(401).send({ ok: false, error: 'مفتاح الاختصار غير صالح' });
     }
-    const baseUrl = (config.lanUrl || config.publicUrl || `http://127.0.0.1:${config.port}`).replace(/\/+$/, '');
+    const baseUrl = (config.tailscaleUrl || config.lanUrl || config.publicUrl || `http://127.0.0.1:${config.port}`).replace(/\/+$/, '');
     const endpointUrl = `${baseUrl}/api/shortcuts/run`;
     const xml = buildJisrShortcutPlist({
       endpointUrl,
@@ -431,5 +431,144 @@ export function registerShortcutRoutes(app: FastifyInstance, db: Db, hub: WsHub,
         model: aiRes.model,
       },
     });
+  });
+
+  /**
+   * Apple Shortcuts / iPhone Share Sheet info endpoint: returns personal Share Sheet URL & token.
+   */
+  app.get('/api/shortcuts/share-info', { preHandler: requireAccount }, async (req) => {
+    const accountId = req.device!.accountId!;
+    const info = getOrMintShortcutToken(db, accountId, false);
+    const baseUrl = (config.tailscaleUrl || config.lanUrl || config.publicUrl || `http://127.0.0.1:${config.port}`).replace(/\/+$/, '');
+    return {
+      ok: true,
+      shareUrl: `${baseUrl}/api/shortcuts/share`,
+      token: info.token,
+      stepsAr: [
+        'افتح تطبيق الاختصارات (Shortcuts) في الآيفون واضغط + لإنشاء اختصار جديد باسم «أرسل لجسر».',
+        'فعّل خيار «إظهار في ورقة المشاركة (Show in Share Sheet)» واستقبل الصور والملفات والروابط والنصوص.',
+        'أضف إجراء Get Contents of URL بالطريقة POST إلى الرابط أعلاه، وأضف ترويسة x-jisr-key بالمفتاح، ومرّر fileName و contentBase64 أو url أو text.',
+      ],
+    };
+  });
+
+  /**
+   * Direct iPhone Share Sheet -> PC endpoint!
+   * Accepts:
+   * - File / Photo / PDF (`fileName` + `contentBase64`, optional `openAfterSave` default true)
+   * - URL (`url` or `text` starting with http/https -> opens directly on PC screen + copies to clipboard)
+   * - Plain Text (`text` -> copies directly to PC clipboard)
+   */
+  app.post('/api/shortcuts/share', async (req, reply) => {
+    const query = (req.query || {}) as { key?: string };
+    const body = (req.body || {}) as {
+      key?: string;
+      fileName?: string;
+      contentBase64?: string;
+      url?: string;
+      text?: string;
+      openAfterSave?: boolean;
+      destFolder?: string;
+    };
+    const rawKey = String(req.headers['x-jisr-key'] || query.key || body.key || '').trim();
+    const auth = authenticateShortcutKey(db, rawKey);
+    if (!auth) {
+      return reply.code(401).send({ ok: false, error: 'مفتاح اختصار جسر غير صالح' });
+    }
+
+    const accountId = auth.accountId;
+    const openAfterSave = body.openAfterSave !== false;
+
+    // 1. File / Photo / PDF share
+    if (body.contentBase64 && typeof body.contentBase64 === 'string') {
+      const cleanB64 = body.contentBase64.replace(/^data:[^;]+;base64,/, '').trim();
+      const buf = Buffer.from(cleanB64, 'base64');
+      if (buf.length === 0) {
+        return reply.code(400).send({ ok: false, error: 'الملف المرسل فارغ' });
+      }
+      if (buf.length > 25 * 1024 * 1024) {
+        return reply.code(413).send({ ok: false, error: 'حجم الملف يتجاوز 25 ميجابايت' });
+      }
+      const fileName = String(body.fileName || `iphone-share-${Date.now()}.bin`).trim();
+      const uploadId = `share_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const CHUNK_SIZE = 180 * 1024;
+      let lastRes: { ok: boolean; data?: Record<string, unknown>; error?: string } = { ok: false };
+
+      for (let offset = 0; offset < buf.length; offset += CHUNK_SIZE) {
+        const slice = buf.subarray(offset, Math.min(buf.length, offset + CHUNK_SIZE));
+        const eof = offset + slice.length >= buf.length;
+        lastRes = await hub.executePcCommandForAccount(
+          accountId,
+          {
+            kind: 'write_file_chunk',
+            uploadId,
+            fileName,
+            offset,
+            b64: slice.toString('base64'),
+            eof,
+            destFolder: body.destFolder,
+            openAfterSave: eof ? openAfterSave : false,
+          },
+          20_000
+        );
+        if (!lastRes.ok) {
+          return reply.code(502).send({ ok: false, error: lastRes.error || 'تعذّر حفظ الملف على الكمبيوتر' });
+        }
+      }
+
+      return {
+        ok: true,
+        mode: 'file',
+        fileName,
+        bytes: buf.length,
+        openedOnPc: openAfterSave,
+        spokenText: openAfterSave
+          ? `تم إرسال وفتح «${fileName}» على شاشة الكمبيوتر بنجاح.`
+          : `تم حفظ «${fileName}» في الكمبيوتر بنجاح.`,
+        data: lastRes.data,
+      };
+    }
+
+    // 2. URL share -> open on PC screen immediately
+    const rawUrl = String(body.url || (typeof body.text === 'string' && /^https?:\/\/\S+$/i.test(body.text.trim()) ? body.text.trim() : '')).trim();
+    if (rawUrl) {
+      const { entry } = saveClipboardEntry(db, {
+        accountId,
+        sourceDeviceId: 'ios_share',
+        sourceDeviceName: 'مشاركة الآيفون',
+        sourceKind: 'phone',
+        text: rawUrl,
+      });
+      hub.sendToAccountAllDevices(accountId, { type: 'clipboard.updated', entry });
+      const pcRes = await hub.executePcCommandForAccount(accountId, { kind: 'open_url', url: rawUrl }, 12_000);
+      return {
+        ok: pcRes.ok,
+        mode: 'url',
+        url: rawUrl,
+        spokenText: pcRes.ok ? 'تم فتح الرابط فورًا على شاشة الكمبيوتر.' : pcRes.error || 'تعذّر فتح الرابط على الكمبيوتر',
+      };
+    }
+
+    // 3. Plain text share -> copy to PC clipboard
+    const rawText = String(body.text || '').trim();
+    if (rawText) {
+      const { entry } = saveClipboardEntry(db, {
+        accountId,
+        sourceDeviceId: 'ios_share',
+        sourceDeviceName: 'مشاركة الآيفون',
+        sourceKind: 'phone',
+        text: rawText,
+      });
+      hub.sendToAccountAllDevices(accountId, { type: 'clipboard.updated', entry });
+      const pcRes = await hub.executePcCommandForAccount(accountId, { kind: 'clipboard_set', text: rawText }, 10_000);
+      return {
+        ok: true,
+        mode: 'text',
+        copiedToPc: pcRes.ok,
+        spokenText: 'تم نسخ النص إلى حافظة الكمبيوتر بنجاح.',
+      };
+    }
+
+    return reply.code(400).send({ ok: false, error: 'أرسل ملفًا (contentBase64) أو رابطًا (url) أو نصًا (text)' });
   });
 }

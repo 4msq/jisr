@@ -14,7 +14,14 @@ import {
   getToolArabicLabel,
   type PcToolContext,
 } from './pcTools.js';
-import { formatMemoriesForSystemPrompt } from '../routes/memories.js';
+import {
+  extractAndSaveAutoMemories,
+  formatLearningContextForPrompt,
+  recordToolExecutionOutcome,
+  type RecordedToolStep,
+} from './learning.js';
+import { buildSmartPcContextBlock } from './smartContext.js';
+import { formatPersonaDirective, getPersonaAndTriggers } from '../routes/triggers.js';
 
 export interface GeminiToolCall {
   name: string;
@@ -77,6 +84,7 @@ const READ_ONLY_TOOLS = new Set([
   'find_free_slots',
   'get_pc_context',
   'grep_files',
+  'list_learned_knowledge',
 ]);
 
 async function generateWithFallback(
@@ -91,11 +99,19 @@ async function generateWithFallback(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const ac = new AbortController();
+      const timeoutId = setTimeout(() => ac.abort(), 22_000);
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ac.signal,
+          body: JSON.stringify(payload),
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
       if (res.ok) {
         const data = (await res.json()) as GeminiGenerateResponse;
         return { data, model };
@@ -114,6 +130,11 @@ async function generateWithFallback(
       continue;
     } catch (err) {
       if (err instanceof Error && err.message.includes('مفتاح Gemini')) throw err;
+      if (err instanceof Error && err.name === 'AbortError') {
+        markModelUnavailable(model, 504);
+        lastError = `انتهت مهلة النموذج (${model})`;
+        continue;
+      }
       lastError = err instanceof Error ? err.message : lastError;
     }
   }
@@ -206,7 +227,14 @@ export async function runGeminiAgentLoop(params: {
   const apiKey = getGeminiApiKey(ctx.config);
   if (!apiKey) return null;
 
-  const tier = classifyPromptComplexity(userText);
+  const personaProfile = ctx.accountId ? getPersonaAndTriggers(ctx.accountId, ctx.config) : null;
+  const personaMode = personaProfile?.personaMode || 'balanced';
+  const tier =
+    personaMode === 'pilot'
+      ? 'fast'
+      : personaMode === 'engineer'
+        ? 'deep'
+        : classifyPromptComplexity(userText);
   const models = await resolveTextModelsForIntent(ctx.config, tier);
   if (models.length === 0) return null;
 
@@ -231,16 +259,23 @@ export async function runGeminiAgentLoop(params: {
     contents.push({ role: 'user', parts: [{ text: userText }] });
   }
 
-  const memoriesBlock = ctx.accountId ? formatMemoriesForSystemPrompt(ctx.db, ctx.accountId) : '';
+  const learningBlock = ctx.accountId ? formatLearningContextForPrompt(ctx.db, ctx.accountId) : '';
+  const personaBlock = formatPersonaDirective(personaMode);
+  const smartCtxBlock = ctx.accountId
+    ? await buildSmartPcContextBlock(ctx, { userText }).catch(() => '')
+    : '';
+  const combinedContext = [personaBlock, learningBlock, smartCtxBlock].filter(Boolean).join('\n\n');
   const systemInstruction = {
-    parts: [{ text: buildSystemInstruction(nowIso, tz, viewOnly, memoriesBlock) }],
+    parts: [{ text: buildSystemInstruction(nowIso, tz, viewOnly, combinedContext) }],
   };
 
   const steps: AssistantToolStep[] = [];
+  const recordedSteps: RecordedToolStep[] = [];
   const cards: AssistantCard[] = [];
   let confirmation: { summary: string; token: string } | undefined;
   let usedModel: string | undefined;
   let finalText = '';
+  const loopStartedAt = Date.now();
 
   for (let turn = 0; turn < maxTurns; turn++) {
     const { data, model } = await generateWithFallback(apiKey, models, {
@@ -328,7 +363,13 @@ export async function runGeminiAgentLoop(params: {
       }
     }
 
-    for (const { toolName, label, execRes } of execResults) {
+    for (const { toolName, toolArgs, label, execRes } of execResults) {
+      recordedSteps.push({
+        tool: toolName,
+        args: toolArgs,
+        ok: execRes.ok,
+        error: execRes.error,
+      });
 
       if (execRes.needsConfirmation) {
         confirmation = execRes.needsConfirmation;
@@ -552,6 +593,14 @@ export async function runGeminiAgentLoop(params: {
     } else {
       finalText = 'تمت معالجة طلبك.';
     }
+  }
+
+  // Continuous Self-Learning: record winning PC workflows & recovery lessons + passively learn user preferences (0ms added latency!)
+  if (ctx.accountId) {
+    if (recordedSteps.length > 0) {
+      recordToolExecutionOutcome(ctx.db, ctx.accountId, userText, recordedSteps, Date.now() - loopStartedAt);
+    }
+    void extractAndSaveAutoMemories(ctx.db, ctx.config, ctx.accountId, userText, finalText).catch(() => {});
   }
 
   return {

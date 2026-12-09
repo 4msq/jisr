@@ -55,6 +55,7 @@ export interface DesktopStateData {
   customWinDownloadsDir?: string | null;
   theme?: DesktopTheme;
   assistantFullControl?: boolean;
+  firstRunConsentAccepted?: boolean;
   hudLayout?: DesktopHudLayout;
   cachedDownloads?: DownloadCatalogItem[];
   lastDownloadsSyncAt?: string | null;
@@ -274,6 +275,16 @@ export class DesktopStateStore {
 
   setAssistantFullControl(enabled: boolean) {
     this.data.assistantFullControl = enabled;
+    this.saveData(this.data);
+  }
+
+  isFirstRunConsentAccepted(): boolean {
+    return Boolean(this.data.firstRunConsentAccepted);
+  }
+
+  acceptFirstRunConsent(assistantFullControl: boolean) {
+    this.data.firstRunConsentAccepted = true;
+    this.data.assistantFullControl = assistantFullControl;
     this.saveData(this.data);
   }
 

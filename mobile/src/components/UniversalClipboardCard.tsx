@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   ClipboardCopy,
   ClipboardPaste,
   Clock,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
+  Search,
   Send,
+  Star,
   Laptop,
   Smartphone,
 } from 'lucide-react';
@@ -18,10 +22,11 @@ export const UniversalClipboardCard: React.FC<{ pcOnline: boolean }> = ({ pcOnli
   const [latest, setLatest] = useState<ClipboardEntryDto | null>(null);
   const [history, setHistory] = useState<ClipboardEntryDto[]>([]);
   const [showHistory, setShowHistory] = useState(false);
+  const [searchQ, setSearchQ] = useState('');
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualText, setManualText] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'pull' | 'push' | null>(null);
+  const [busy, setBusy] = useState<'pull' | 'push' | 'handoff' | null>(null);
 
   const flashStatus = (msg: string) => {
     setStatusMsg(msg);
@@ -45,10 +50,53 @@ export const UniversalClipboardCard: React.FC<{ pcOnline: boolean }> = ({ pcOnli
     return phoneWs.onMessage((msg) => {
       if (msg.type === 'clipboard.updated' && msg.entry) {
         setLatest(msg.entry);
-        setHistory((prev) => [msg.entry, ...prev.filter((x) => x.id !== msg.entry.id)].slice(0, 20));
+        setHistory((prev) => [msg.entry, ...prev.filter((x) => x.id !== msg.entry.id)].slice(0, 50));
+      } else if (msg.type === 'continuity.handoff') {
+        flashStatus(`Handoff من الكمبيوتر: ${msg.title.slice(0, 32)}`);
+        void load();
       }
     });
   }, []);
+
+  const handleHandoffFromPc = async () => {
+    hapticTap();
+    setBusy('handoff');
+    try {
+      const res = await apiFetch<{ ok: boolean; title: string; url: string | null; text: string }>(
+        '/api/continuity/handoff',
+        { method: 'POST', body: JSON.stringify({ direction: 'pc_to_phone' }) }
+      );
+      if (res.url) {
+        flashStatus('تم سحب الرابط من الكمبيوتر — جارٍ فتحه ✓');
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+      } else if (res.text) {
+        await navigator.clipboard?.writeText(res.text).catch(() => {});
+        flashStatus(`تم سحب السياق من الكمبيوتر: ${res.title.slice(0, 28)} ✓`);
+      }
+      await load();
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : 'تعذّر سحب السياق من الكمبيوتر');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleTogglePin = async (item: ClipboardEntryDto) => {
+    hapticTap();
+    try {
+      const res = await apiFetch<{ ok: boolean; pinned: boolean }>(`/api/clipboard/${encodeURIComponent(item.id)}/pin`, {
+        method: 'POST',
+        body: JSON.stringify({ pinned: !item.pinned }),
+      });
+      setHistory((prev) =>
+        prev
+          .map((x) => (x.id === item.id ? { ...x, pinned: res.pinned } : x))
+          .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+      );
+    } catch {
+      // ignore
+    }
+  };
 
   const handlePasteFromPc = async () => {
     hapticTap();
@@ -185,7 +233,7 @@ export const UniversalClipboardCard: React.FC<{ pcOnline: boolean }> = ({ pcOnli
         </div>
       )}
 
-      <div className="row" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button
           type="button"
           className="btn btn-primary btn-sm"
@@ -206,7 +254,17 @@ export const UniversalClipboardCard: React.FC<{ pcOnline: boolean }> = ({ pcOnli
           onClick={() => void handleSendPhoneClipboard()}
         >
           <Send size={15} />
-          <span>{busy === 'push' ? 'جارٍ الإرسال...' : 'إرسال للكمبيوتر'}</span>
+          <span>{busy === 'push' ? 'جارٍ الإرسال...' : 'أكمله على الكمبيوتر'}</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={busy !== null || !pcOnline}
+          onClick={() => void handleHandoffFromPc()}
+          title="اسحب الرابط أو النص النشط من الكمبيوتر فورًا (Handoff)"
+        >
+          <ArrowLeftRight size={15} />
+          <span>{busy === 'handoff' ? 'جارٍ...' : 'Handoff'}</span>
         </button>
       </div>
 
@@ -249,45 +307,98 @@ export const UniversalClipboardCard: React.FC<{ pcOnline: boolean }> = ({ pcOnli
       )}
 
       {showHistory && history.length > 0 && (
-        <div className="col" style={{ gap: 6, maxBlockSize: 190, overflowY: 'auto' }}>
-          {history.slice(0, 8).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={async () => {
-                hapticTap();
-                try {
-                  await navigator.clipboard.writeText(item.text);
-                  flashStatus('تم النسخ لحافظة الآيفون ✓');
-                } catch {
-                  // ignore
-                }
-              }}
-              style={{
-                textAlign: 'start',
-                padding: '8px 10px',
-                borderRadius: 12,
-                background: 'var(--surface-alt)',
-                border: '0.5px solid var(--border)',
-                color: 'inherit',
-                cursor: 'pointer',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '0.81rem',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {item.text}
-              </div>
-              <div className="muted" style={{ fontSize: '0.72rem', marginTop: 2 }}>
-                {item.sourceDeviceName} · {formatRelativePastAr(item.createdAt)}
-              </div>
-            </button>
-          ))}
+        <div className="col" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 6, padding: '6px 10px', borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+            <Search size={14} color="var(--muted)" />
+            <input
+              type="search"
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              placeholder={`ابحث في آلة زمن الحافظة (${history.length} عنصر)...`}
+              style={{ flex: 1, border: 'none', background: 'transparent', color: 'var(--text)', outline: 'none', fontSize: '0.8rem' }}
+            />
+          </div>
+          <div className="col" style={{ gap: 6, maxBlockSize: 240, overflowY: 'auto' }}>
+            {history
+              .filter((item) => !searchQ.trim() || item.text.toLowerCase().includes(searchQ.trim().toLowerCase()))
+              .slice(0, 50)
+              .map((item) => {
+                const isUrl = item.kind === 'url' || /^https?:\/\/\S+$/i.test(item.text.trim());
+                return (
+                  <div
+                    key={item.id}
+                    className="row-between"
+                    style={{
+                      gap: 8,
+                      padding: '8px 10px',
+                      borderRadius: 12,
+                      background: item.pinned ? 'rgba(255, 204, 0, 0.1)' : 'var(--surface-alt)',
+                      border: item.pinned ? '1px solid rgba(255, 204, 0, 0.35)' : '0.5px solid var(--border)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        hapticTap();
+                        try {
+                          await navigator.clipboard.writeText(item.text);
+                          flashStatus('تم النسخ لحافظة الآيفون ✓');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: 'start',
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: '0.81rem',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {item.text}
+                      </div>
+                      <div className="muted" style={{ fontSize: '0.72rem', marginTop: 2 }}>
+                        {item.sourceDeviceName} · {formatRelativePastAr(item.createdAt)}
+                      </div>
+                    </button>
+                    <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                      {isUrl && (
+                        <a
+                          href={item.text.trim()}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '4px 6px' }}
+                          aria-label="فتح الرابط"
+                        >
+                          <ExternalLink size={13} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 6px', color: item.pinned ? '#ffcc00' : undefined }}
+                        onClick={() => void handleTogglePin(item)}
+                        aria-label={item.pinned ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
+                      >
+                        <Star size={13} fill={item.pinned ? '#ffcc00' : 'none'} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
         </div>
       )}
     </section>

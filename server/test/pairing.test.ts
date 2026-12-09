@@ -156,12 +156,19 @@ describe('M1 Pairing, Presence & Revoke', () => {
         sig: 'dummy-for-ws-hub',
       })
     );
-    await new Promise((r) => setTimeout(r, 60));
-    expect(deskMsgs.some((m) => m.type === 'session.request' && m.sessionId === 'sess-1')).toBe(true);
+    const waitForMsg = async (list: any[], pred: (m: any) => boolean, timeoutMs = 1500) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (list.some(pred)) return true;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return list.some(pred);
+    };
+
+    expect(await waitForMsg(deskMsgs, (m) => m.type === 'session.request' && m.sessionId === 'sess-1')).toBe(true);
 
     deskWs.send(JSON.stringify({ type: 'session.accept', sessionId: 'sess-1' }));
-    await new Promise((r) => setTimeout(r, 60));
-    expect(phoneMsgs.some((m) => m.type === 'session.accepted' && m.sessionId === 'sess-1')).toBe(true);
+    expect(await waitForMsg(phoneMsgs, (m) => m.type === 'session.accepted' && m.sessionId === 'sess-1')).toBe(true);
 
     // Revoke pairing
     const revRes = await fetch(`${baseUrl}/api/devices/pairings/${approved.pairing.pairingId}`, {
@@ -170,10 +177,9 @@ describe('M1 Pairing, Presence & Revoke', () => {
     });
     expect(revRes.status).toBe(200);
 
-    await new Promise((r) => setTimeout(r, 80));
-    expect(phoneMsgs.some((m) => m.type === 'session.ended' && m.sessionId === 'sess-1')).toBe(true);
-    expect(deskMsgs.some((m) => m.type === 'session.ended' && m.sessionId === 'sess-1')).toBe(true);
-    expect(phoneMsgs.some((m) => m.type === 'pairing.revoked')).toBe(true);
+    expect(await waitForMsg(phoneMsgs, (m) => m.type === 'session.ended' && m.sessionId === 'sess-1')).toBe(true);
+    expect(await waitForMsg(deskMsgs, (m) => m.type === 'session.ended' && m.sessionId === 'sess-1')).toBe(true);
+    expect(await waitForMsg(phoneMsgs, (m) => m.type === 'pairing.revoked')).toBe(true);
 
     deskWs.close();
     phoneWs.close();

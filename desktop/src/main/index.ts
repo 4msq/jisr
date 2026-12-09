@@ -16,7 +16,17 @@ import { hashFileSha256, PcFileService } from './files.js';
 import { executeLocalPcCommand, inferMimeType, PREVIEW_DIR } from './pcCommands.js';
 import { warmPsWorker } from './psWorker.js';
 import { DesktopProWatcher } from './monitorWatcher.js';
-import { computeAnchoredWindowCoords, JarvisOverlayHud } from './jarvisHud.js';
+import { JarvisOverlayHud } from './jarvisHud.js';
+import { computeAnchoredWindowCoords } from './jarvisHud.js';
+import { JarvisScreenOverlay } from './screenOverlay.js';
+import { EmbeddedServerManager } from './embeddedServer.js';
+import { AppUpdaterController } from './updater.js';
+import {
+  TailscaleMonitor,
+  installTailscaleOfficial,
+  startTailscaleLogin,
+  type TailscaleStatus,
+} from './tailscale.js';
 import { makeKeepBothFilename, type DesktopTheme, type PcQuickCommand } from '@jisr/shared';
 
 app.commandLine.appendSwitch('enable-features', 'MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport');
@@ -37,7 +47,12 @@ let sessionManager: SessionManager;
 let fileService: PcFileService;
 let proWatcher: DesktopProWatcher | null = null;
 let jarvisHud: JarvisOverlayHud | null = null;
+let screenOverlay: JarvisScreenOverlay | null = null;
 let trayCtrl: ReturnType<typeof createAppTray> | null = null;
+let embeddedServer: EmbeddedServerManager | null = null;
+let updaterCtrl: AppUpdaterController | null = null;
+let tailscaleMonitor: TailscaleMonitor | null = null;
+let lastSyncedTailscaleUrl: string | null = null;
 let isQuitting = false;
 
 let currentPairing: (PairingSessionInfo & { qrDataUrl?: string }) | null = null;
@@ -457,6 +472,9 @@ function getStartupShortcutPath(): string {
 
 function isAutoLaunchEnabled(): boolean {
   try {
+    if (app.isPackaged) {
+      return Boolean(app.getLoginItemSettings().openAtLogin);
+    }
     return fs.existsSync(getStartupShortcutPath());
   } catch {
     return false;
@@ -464,6 +482,17 @@ function isAutoLaunchEnabled(): boolean {
 }
 
 async function setAutoLaunchEnabled(enabled: boolean): Promise<void> {
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+        args: ['--background'],
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
   const lnk = getStartupShortcutPath();
   if (!enabled) {
     try {
@@ -524,6 +553,7 @@ async function buildAppState() {
     autoLaunch: isAutoLaunchEnabled(),
     theme: store.getTheme(),
     assistantFullControl: store.getAssistantFullControl(),
+    firstRunConsentAccepted: store.isFirstRunConsentAccepted(),
     winDownloadsEnabled: winDl.enabled,
     winDownloadsDir: winDl.dir,
     isTestMode: Boolean(process.env.JISR_CLOSE_EXITS),
@@ -697,6 +727,26 @@ app.whenReady().then(async () => {
   store = new DesktopStateStore(customDir);
   inputBridge = new InputBridge(InputBridge.resolveExePath());
 
+  if (!isTestTargetMode && process.env.JISR_EXTERNAL_SERVER !== '1') {
+    embeddedServer = new EmbeddedServerManager({
+      httpPort: 3456,
+      httpsPort: 3457,
+      customDataDir: customDir,
+    });
+    await embeddedServer.ensureRunning().catch(() => false);
+  }
+
+  if (app.isPackaged && !customDir) {
+    try {
+      const loginSettings = app.getLoginItemSettings();
+      if (!loginSettings.openAtLogin) {
+        app.setLoginItemSettings({ openAtLogin: true, args: ['--background'] });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   if (isTestTargetMode) {
     const monIdxArg = process.argv.find((a) => a.startsWith('--monitor='));
     const targetWinNum = monIdxArg ? Number(monIdxArg.slice('--monitor='.length)) : 2;
@@ -763,11 +813,41 @@ app.whenReady().then(async () => {
       jarvisHud?.toggle();
     },
     onStopSession: () => void stopActiveSession(),
+    onCheckUpdates: () => {
+      void updaterCtrl?.checkNow();
+    },
+    onInstallUpdate: () => {
+      isQuitting = true;
+      updaterCtrl?.quitAndInstall();
+    },
     onQuit: () => {
       isQuitting = true;
       app.quit();
     },
   });
+
+  updaterCtrl = new AppUpdaterController((st) => {
+    trayCtrl?.setUpdateStatus({ phase: st.phase, message: st.message });
+    emitToApp('updater:status', st);
+  });
+  updaterCtrl.start();
+
+  tailscaleMonitor = new TailscaleMonitor((ts: TailscaleStatus) => {
+    emitToApp('tailscale:status', ts);
+    const nextUrl = ts.phase === 'connected' ? ts.tailscaleUrl : null;
+    if (nextUrl !== lastSyncedTailscaleUrl) {
+      lastSyncedTailscaleUrl = nextUrl;
+      void fetch(`${store.getServerUrl()}/api/network/tailscale`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tailscaleUrl: nextUrl }),
+      })
+        .then(() => buildAppState())
+        .then((st) => emitToApp('state:refresh', st))
+        .catch(() => {});
+    }
+  }, 3457);
+  tailscaleMonitor.start();
 
   try {
     globalShortcut.register('CommandOrControl+Alt+Shift+X', () => {
@@ -989,6 +1069,7 @@ app.whenReady().then(async () => {
         onControlJisrApp: async (ctrl: Extract<PcQuickCommand, { kind: 'control_jisr_app' }>) => {
           return handleControlJisrApp(ctrl);
         },
+        screenOverlay: screenOverlay ?? undefined,
       }).then((res) => {
         serverClient.sendWs({
           type: 'pc.command.result',
@@ -1003,6 +1084,21 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('jisr:getState', () => buildAppState());
+  ipcMain.handle('jisr:captureScreenFrame', async () => {
+    try {
+      const { desktopCapturer } = await import('electron');
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 960, height: 540 },
+      });
+      const primary = sources[0];
+      if (!primary) return { ok: false, error: 'لم يتم العثور على شاشة' };
+      const jpeg = primary.thumbnail.toJPEG(62);
+      return { ok: true, mimeType: 'image/jpeg', data: jpeg.toString('base64') };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذّر التقاط الشاشة' };
+    }
+  });
   ipcMain.handle('jisr:setAutoLaunch', async (_e, enabled: boolean) => {
     await setAutoLaunchEnabled(Boolean(enabled));
     return buildAppState();
@@ -1013,6 +1109,12 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('jisr:setAssistantFullControl', async (_e, enabled: boolean) => {
     store.setAssistantFullControl(Boolean(enabled));
+    const st = await buildAppState();
+    emitToApp('state:refresh', st);
+    return st;
+  });
+  ipcMain.handle('jisr:acceptFirstRunConsent', async (_e, assistantFullControl: boolean) => {
+    store.acceptFirstRunConsent(Boolean(assistantFullControl));
     const st = await buildAppState();
     emitToApp('state:refresh', st);
     return st;
@@ -1120,11 +1222,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('jisr:getTasks', async () => {
     if (store.getPairings().length === 0) return { tasks: [] };
-    const res = await serverClient.authFetch<{ tasks: unknown[] }>('/api/tasks/sync', {
-      method: 'POST',
-      body: JSON.stringify({ sinceSeq: 0, mutations: [] }),
-    });
-    return { tasks: res.tasks };
+    const res = await serverClient.authFetch<{ tasks: unknown[] }>('/api/tasks');
+    return { tasks: Array.isArray(res.tasks) ? res.tasks : [] };
   });
   ipcMain.handle(
     'jisr:createQuickTask',
@@ -1154,10 +1253,10 @@ app.whenReady().then(async () => {
         updatedAt: nowIso,
         deletedAt: null,
       };
-      await serverClient.authFetch('/api/tasks/sync', {
+      await serverClient.authFetch('/api/sync', {
         method: 'POST',
         body: JSON.stringify({
-          sinceSeq: 0,
+          since: 0,
           mutations: [{ mutationId: crypto.randomUUID(), op: 'upsert', task }],
         }),
       });
@@ -1175,6 +1274,41 @@ app.whenReady().then(async () => {
       body: JSON.stringify({ text, tz, now: new Date().toISOString() }),
     });
   });
+  ipcMain.handle('jisr:getUpdateStatus', () => updaterCtrl?.getState() ?? { version: app.getVersion(), phase: 'idle', message: '' });
+  ipcMain.handle('jisr:checkForUpdates', () => updaterCtrl?.checkNow());
+  ipcMain.handle('jisr:installUpdateNow', () => {
+    isQuitting = true;
+    return updaterCtrl?.quitAndInstall() ?? false;
+  });
+
+  ipcMain.handle('jisr:getTailscaleStatus', () => tailscaleMonitor?.getStatus() ?? null);
+  ipcMain.handle('jisr:refreshTailscale', () => tailscaleMonitor?.refresh() ?? null);
+  ipcMain.handle('jisr:installTailscale', async () => {
+    const confirm = await dialog.showMessageBox(mainWin!, {
+      type: 'question',
+      buttons: ['تثبيت الآن', 'إلغاء'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'تثبيت Tailscale الرسمي',
+      message: 'سيتم تنزيل مثبّت Tailscale الرسمي من pkgs.tailscale.com وتشغيله بصلاحيات المسؤول (UAC). هل تريد المتابعة؟',
+    });
+    if (confirm.response !== 0) {
+      return { ok: false, canceled: true };
+    }
+    tailscaleMonitor?.setTransient('installing', 'جارٍ تنزيل وتثبيت Tailscale الرسمي…');
+    const res = await installTailscaleOfficial((msg) => {
+      tailscaleMonitor?.setTransient('installing', msg);
+    });
+    const refreshed = await tailscaleMonitor?.refresh();
+    return { ...res, status: refreshed };
+  });
+  ipcMain.handle('jisr:loginTailscale', async () => {
+    tailscaleMonitor?.setTransient('logging_in', 'تم فتح صفحة تسجيل الدخول في المتصفح — أكمل الدخول ثم انتظر الاتصال…');
+    const res = await startTailscaleLogin();
+    setTimeout(() => void tailscaleMonitor?.refresh(), 4000);
+    return res;
+  });
+
   ipcMain.handle('jisr:setServerUrl', async (_e, url: string) => {
     store.setServerUrl(url);
     return buildAppState();
@@ -1355,6 +1489,7 @@ app.whenReady().then(async () => {
     () => getAllowedPcDirs(),
     () => store.getPairings().length > 0
   );
+  screenOverlay = new JarvisScreenOverlay();
   proWatcher.start();
   jarvisHud = new JarvisOverlayHud(
     serverClient,
@@ -1443,7 +1578,7 @@ async function handleControlJisrApp(
     }
   }
 
-  // 4. Transparent Jarvis Overlay HUD ("لوحة جارفيس")
+  // 4. Transparent Jisr Overlay HUD ("لوحة جسر")
   if (cmd.target === 'jarvis_hud') {
     if (cmd.action === 'hide') {
       jarvisHud?.hide();
@@ -1572,12 +1707,20 @@ app.on('before-quit', () => {
   proWatcher = null;
   jarvisHud?.dispose();
   jarvisHud = null;
+  screenOverlay?.dispose();
+  screenOverlay = null;
   if (voiceHudWin && !voiceHudWin.isDestroyed()) {
     voiceHudWin.close();
     voiceHudWin = null;
   }
   fileService?.dispose();
   sessionManager?.dispose();
+  updaterCtrl?.dispose();
+  updaterCtrl = null;
+  tailscaleMonitor?.dispose();
+  tailscaleMonitor = null;
   serverClient?.dispose();
   inputBridge?.dispose();
+  embeddedServer?.stop();
+  embeddedServer = null;
 });

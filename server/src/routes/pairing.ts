@@ -221,15 +221,18 @@ export function registerPairingRoutes(
     ).run(pairingId, dev.deviceId, secretHash, expiresAt.toISOString(), createdAt.toISOString());
 
     const fingerprint = await computeKeyFingerprint(dev.publicKey);
+    const preferredServerUrl = config.tailscaleUrl || config.publicUrl || config.lanUrl;
     const payload = {
       pairingId,
       secret,
       desktopId: dev.deviceId,
       desktopKeyFingerprint: fingerprint,
-      server: config.publicUrl,
+      server: preferredServerUrl,
+      tailscaleUrl: config.tailscaleUrl || undefined,
+      lanUrl: config.lanUrl || undefined,
     };
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-    const qrUrl = `${config.publicUrl}/pair#${encoded}`;
+    const qrUrl = `${preferredServerUrl}/pair#${encoded}`;
 
     return reply.code(201).send({
       pairingId,

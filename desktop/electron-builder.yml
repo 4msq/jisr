@@ -1,0 +1,54 @@
+appId: com.jisr.desktop
+productName: جسر (Jisr)
+copyright: Copyright © 2026 4msq
+directories:
+  output: ../release
+  buildResources: assets
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+extraResources:
+  - from: ../server/dist
+    to: server
+    filter:
+      - "**/*"
+  - from: ../server/migrations
+    to: migrations
+    filter:
+      - "*.sql"
+  - from: ../mobile/dist
+    to: mobile-dist
+    filter:
+      - "**/*"
+  - from: ../packages/shared
+    to: shared
+    filter:
+      - "package.json"
+      - "src/**/*"
+  - from: native/bin
+    to: native
+    filter:
+      - "InputHelper.exe"
+win:
+  icon: assets/jisr-atom.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Jisr-Setup-${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  shortcutName: جسر (Jisr)
+  installerIcon: assets/jisr-atom.ico
+  uninstallerIcon: assets/jisr-atom.ico
+  artifactName: Jisr-Setup-${version}.exe
+publish:
+  - provider: github
+    owner: 4msq
+    repo: jisr

@@ -32,10 +32,25 @@ function loadAppIconBase64(config: ServerConfig): string {
   return '';
 }
 
+function formatPlistBase64(b64: string): string {
+  return b64.replace(/.{1,76}/g, '$&\n        ').trim();
+}
+
+function resolveProfileOrigin(
+  req: { headers: Record<string, unknown>; protocol?: string },
+  fallback: string
+): string {
+  const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const reqHost = String(req.headers.host || '').trim();
+  return (reqHost ? `${reqProto}://${reqHost}` : fallback).replace(/\/+$/, '');
+}
+
 export function registerIosProfileRoutes(app: FastifyInstance, config: ServerConfig) {
   app.get('/install/jisr.mobileconfig', async (req, reply) => {
     const query = req.query as { pair?: string; link?: string; server?: string };
-    const baseUrl = (query.server || config.publicUrl).replace(/\/+$/, '');
+    const baseUrl = (query.server || resolveProfileOrigin(req, config.publicUrl)).replace(/\/+$/, '');
     const targetUrl = query.link
       ? `${baseUrl}/?link=${encodeURIComponent(query.link)}`
       : query.pair
@@ -43,11 +58,11 @@ export function registerIosProfileRoutes(app: FastifyInstance, config: ServerCon
         : `${baseUrl}/`;
 
     const iconB64 = loadAppIconBase64(config);
-    const clipUuid = deterministicUuid('com.jisr.app.webclip');
-    const profileUuid = deterministicUuid('com.jisr.app.profile');
+    const clipUuid = deterministicUuid(`com.jisr.app.webclip.v2:${baseUrl}`);
+    const profileUuid = deterministicUuid(`com.jisr.app.profile.v2:${baseUrl}`);
 
     const iconXml = iconB64
-      ? `\n        <key>Icon</key>\n        <data>${iconB64}</data>`
+      ? `\n        <key>Icon</key>\n        <data>\n        ${formatPlistBase64(iconB64)}\n        </data>`
       : '';
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -108,10 +123,10 @@ export function registerIosProfileRoutes(app: FastifyInstance, config: ServerCon
       .send(xml);
   });
 
-  // One-tap iOS profile bundling BOTH the persistent Local Root CA and the permanent LAN IP Web Clip
+  // One-tap iOS profile bundling BOTH the persistent Local Root CA and the permanent LAN/Tailscale IP Web Clip
   app.get('/install/jisr-lan.mobileconfig', async (req, reply) => {
     const query = req.query as { link?: string; server?: string };
-    const baseUrl = (query.server || config.lanUrl || config.publicUrl).replace(/\/+$/, '');
+    const baseUrl = (query.server || resolveProfileOrigin(req, config.lanUrl || config.publicUrl)).replace(/\/+$/, '');
     const targetUrl = query.link
       ? `${baseUrl}/?link=${encodeURIComponent(query.link)}`
       : `${baseUrl}/`;
@@ -121,11 +136,11 @@ export function registerIosProfileRoutes(app: FastifyInstance, config: ServerCon
     const iconB64 = loadAppIconBase64(config);
 
     const caUuid = deterministicUuid('com.jisr.app.lan.ca');
-    const clipUuid = deterministicUuid('com.jisr.app.lan.webclip');
-    const profileUuid = deterministicUuid('com.jisr.app.lan.profile');
+    const clipUuid = deterministicUuid(`com.jisr.app.lan.webclip.v2:${baseUrl}`);
+    const profileUuid = deterministicUuid(`com.jisr.app.lan.profile.v2:${baseUrl}`);
 
     const iconXml = iconB64
-      ? `\n        <key>Icon</key>\n        <data>${iconB64}</data>`
+      ? `\n        <key>Icon</key>\n        <data>\n        ${formatPlistBase64(iconB64)}\n        </data>`
       : '';
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>

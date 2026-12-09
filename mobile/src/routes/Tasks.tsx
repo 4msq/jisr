@@ -214,7 +214,7 @@ export const TasksPage: React.FC = () => {
   const [formUntil, setFormUntil] = useState('');
   const [formCount, setFormCount] = useState('');
   const [formReminderType, setFormReminderType] = useState<ReminderType>('none');
-  const [formReminderOffset, setFormReminderOffset] = useState(15);
+  const [formReminderOffset, setFormReminderOffset] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -314,7 +314,7 @@ export const TasksPage: React.FC = () => {
     setFormUntil('');
     setFormCount('');
     setFormReminderType('none');
-    setFormReminderOffset(15);
+    setFormReminderOffset(0);
     setFormError(null);
     setEditorOpen(true);
   };
@@ -335,7 +335,7 @@ export const TasksPage: React.FC = () => {
     setFormUntil('');
     setFormCount('');
     setFormReminderType(occ.task.reminder?.type || 'none');
-    setFormReminderOffset(occ.task.reminder?.offsetMin ?? 15);
+    setFormReminderOffset(occ.task.reminder?.offsetMin ?? 0);
     setFormError(null);
     setEditorOpen(true);
   };
@@ -367,7 +367,10 @@ export const TasksPage: React.FC = () => {
       durationMin: Math.max(5, Number(formDuration) || 30),
       priority: formPriority,
       rrule: rruleStr,
-      reminder: { type: formReminderType, offsetMin: Number(formReminderOffset) || 15 },
+      reminder: {
+        type: formReminderType,
+        offsetMin: Number.isFinite(Number(formReminderOffset)) ? Math.max(0, Number(formReminderOffset)) : 0,
+      },
     };
 
     if (!editingOcc) {
@@ -663,8 +666,10 @@ export const TasksPage: React.FC = () => {
                           <span className={`badge ${outboxTaskIds.has(occ.task.id) ? 'badge-warning' : 'badge-success'}`}>
                             <PhoneCall size={12} />{' '}
                             {outboxTaskIds.has(occ.task.id)
-                              ? 'مكالمة — بانتظار المزامنة'
-                              : `مكالمة قبل ${occ.task.reminder.offsetMin} د`}
+                              ? 'مكالمة جسر — بانتظار المزامنة'
+                              : occ.task.reminder.offsetMin === 0
+                                ? 'مكالمة جسر في الموعد'
+                                : `مكالمة جسر قبل ${occ.task.reminder.offsetMin} د`}
                           </span>
                         )}
                         {occ.task.reminder?.type === 'notification' && (
@@ -982,12 +987,12 @@ export const TasksPage: React.FC = () => {
                 >
                   <option value="none">بدون تذكير</option>
                   <option value="notification">إشعار</option>
-                  <option value="call">مكالمة هاتفية</option>
+                  <option value="call">مكالمة جسر التفاعلية</option>
                 </select>
               </div>
               {formReminderType !== 'none' && (
                 <div className="field" style={{ flex: 1 }}>
-                  <label htmlFor="t-rem-off">قبل الموعد بـ (دقيقة)</label>
+                  <label htmlFor="t-rem-off">قبل الموعد بـ (0 = في الموعد)</label>
                   <input
                     id="t-rem-off"
                     type="number"

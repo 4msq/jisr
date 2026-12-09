@@ -4,7 +4,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
 import type { EmailSummaryDto } from '@jisr/shared';
-import { REPO_ROOT } from '../config.js';
+import { DATA_DIR } from '../config.js';
 
 export type MailProviderPreset = 'gmail' | 'outlook' | 'icloud' | 'custom';
 
@@ -19,7 +19,7 @@ export interface StoredMailConfig {
   updatedAt: string;
 }
 
-const MAIL_SETTINGS_FILE = path.join(REPO_ROOT, 'data', 'mail-settings.json');
+const MAIL_SETTINGS_FILE = path.join(DATA_DIR, 'mail-settings.json');
 
 export const MAIL_PROVIDER_DEFAULTS: Record<
   Exclude<MailProviderPreset, 'custom'>,

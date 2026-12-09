@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "start": "node dist/index.mjs",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.mjs --external:@fastify/* --external:fastify --external:dotenv --external:node-forge --external:selfsigned --external:twilio --external:web-push --external:zod --external:luxon --external:rrule --external:node:*",
+    "start": "node dist/index.cjs",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/index.cjs --external:node:* && esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.mjs --external:@fastify/* --external:fastify --external:dotenv --external:node-forge --external:selfsigned --external:twilio --external:web-push --external:zod --external:luxon --external:rrule --external:node:*",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

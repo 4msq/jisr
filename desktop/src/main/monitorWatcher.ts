@@ -272,9 +272,9 @@ export class DesktopProWatcher {
     const cpuPct = this.sampleCpuPct();
     const ramPct = Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100);
 
-    if (cpuPct >= 88) {
+    if (cpuPct >= 90) {
       this.highCpuStreak++;
-      if (this.highCpuStreak >= 3 && this.canEmit('cpu_high', 20 * 60_000)) {
+      if (this.highCpuStreak >= 3 && this.canEmit('cpu_high', 45 * 60_000)) {
         const culprit = await this.findTopCulpritProcess('cpu');
         await this.emitAlert({
           kind: 'cpu_high',
@@ -292,9 +292,9 @@ export class DesktopProWatcher {
       this.highCpuStreak = 0;
     }
 
-    if (ramPct >= 92) {
+    if (ramPct >= 94) {
       this.highRamStreak++;
-      if (this.highRamStreak >= 3 && this.canEmit('ram_high', 20 * 60_000)) {
+      if (this.highRamStreak >= 4 && this.canEmit('ram_high', 60 * 60_000)) {
         const culprit = await this.findTopCulpritProcess('ram');
         await this.emitAlert({
           kind: 'ram_high',

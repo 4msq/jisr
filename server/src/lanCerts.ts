@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import forge from 'node-forge';
-import { REPO_ROOT } from './config.js';
+import { DATA_DIR } from './config.js';
 
 export function isTailscaleIp(ip: string): boolean {
   const parts = ip.split('.').map(Number);
@@ -126,7 +126,7 @@ export interface LanTlsBundle {
   keyPath: string;
 }
 
-export function ensureLanTlsCerts(dataDir = path.join(REPO_ROOT, 'data')): LanTlsBundle {
+export function ensureLanTlsCerts(dataDir = DATA_DIR): LanTlsBundle {
   fs.mkdirSync(dataDir, { recursive: true });
   const caCertPath = path.join(dataDir, 'lan-ca-cert.pem');
   const caKeyPath = path.join(dataDir, 'lan-ca-key.pem');

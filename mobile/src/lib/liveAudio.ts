@@ -73,6 +73,10 @@ export class LiveAudioEngine {
     this.callbacks = callbacks;
   }
 
+  setCallbacks(callbacks: LiveAudioCallbacks): void {
+    this.callbacks = callbacks;
+  }
+
   /**
    * Must be called synchronously inside a user gesture (tap/click) on iOS Safari
    * to unlock AudioContext playback before async getUserMedia or WebSocket setup.

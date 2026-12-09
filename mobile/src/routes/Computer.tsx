@@ -29,6 +29,7 @@ import { apiFetch, fetchDevices, phoneWs } from '../lib/api';
 import { mobileDb } from '../lib/db';
 import { StateBox } from '../components/AsyncState';
 import { AssistantChatPanel } from '../components/AssistantChatPanel';
+import { QuickRemotePanel } from '../components/QuickRemotePanel';
 import { attachGestureSurface } from '../rtc/gestures';
 import { runLatencyProbe, type LatencyProbeResult } from '../rtc/latencyProbe';
 import { rtcSessionManager } from '../rtc/manager';
@@ -523,6 +524,10 @@ export const ComputerPage: React.FC = () => {
             <span>إعادة الاتصال التلقائي فورًا عند فتح الجوال أو العودة للتطبيق</span>
           </label>
         </div>
+
+        {currentDesktop && (
+          <QuickRemotePanel desktopId={currentDesktop.deviceId} online={currentDesktop.online} />
+        )}
       </div>
     );
   }

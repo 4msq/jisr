@@ -33,6 +33,8 @@ import { hapticTap } from '../ui/routes';
 import { DailyBriefingCard } from '../components/DailyBriefingCard';
 import { UniversalClipboardCard } from '../components/UniversalClipboardCard';
 import { JarvisScenesCard } from '../components/JarvisScenesCard';
+import { GlobalSearchAndActivityBar } from '../components/GlobalSearchAndActivityBar';
+import { MissionsCard } from '../components/MissionsCard';
 import { getHomeOrder, getSectionOrder, subscribeHomeOrder, type HomeCardId, type HomeSectionId } from '../lib/homeOrder';
 
 export const HomePage: React.FC = () => {
@@ -123,6 +125,9 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="col" style={{ gap: 14 }}>
+      <div style={{ order: -1 }}>
+        <GlobalSearchAndActivityBar />
+      </div>
       {/* Assistant & Live Voice Call Spotlight (Full Width Bento) */}
       <div className="bento-card bento-span-2 bento-ai glass" style={{ order: sectionPos('assistant') }}>
         <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -251,6 +256,9 @@ export const HomePage: React.FC = () => {
       </div>
       <div className="home-section" style={{ order: sectionPos('clipboard') }}>
         <UniversalClipboardCard pcOnline={Boolean(primaryDesktop?.online)} />
+      </div>
+      <div className="home-section" style={{ order: sectionPos('clipboard') }}>
+        <MissionsCard />
       </div>
 
       {/* 2-Column Apple Liquid Glass Bento Widgets */}
@@ -391,9 +399,9 @@ export const HomePage: React.FC = () => {
             </span>
             <ArrowUpLeft size={15} className="bento-arrow" />
           </div>
-          <div className="bento-label">تذكيرات الاتصال</div>
-          <div className="bento-value">المكالمات الآلية</div>
-          <div className="bento-meta">إعداد التنبيه الهاتفي</div>
+          <div className="bento-label">مكالمات جسر</div>
+          <div className="bento-value">المكالمة التفاعلية</div>
+          <div className="bento-meta">تذكيرات الاتصال والرد الذكي</div>
         </button>
       </section>
 

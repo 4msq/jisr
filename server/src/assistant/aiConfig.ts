@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT, type ServerConfig } from '../config.js';
+import { DATA_DIR, type ServerConfig } from '../config.js';
 
-const AI_SETTINGS_PATH = path.join(REPO_ROOT, 'data', 'ai-settings.json');
+const AI_SETTINGS_PATH = path.join(DATA_DIR, 'ai-settings.json');
 
 interface AiSettingsFile {
   geminiApiKey?: string;
@@ -209,18 +209,19 @@ export async function discoverGeminiModels(
     .map((m) => stripModelsPrefix(m.name));
 
   const textModels = rankByPreference(rawText, [
-    'gemini-3.8-flash',
+    'gemini-4-neon',
     'gemini-3.5-flash',
     'gemini-4-hydrogen',
-    'gemini-3.7-flash',
-    'gemini-3.6-flash',
-    'gemini-flash-latest',
-    'gemini-3.1-pro-preview',
-    'gemini-pro-latest',
-    'gemini-flash-lite-latest',
     'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
     'gemini-3.1-flash-lite',
     'gemini-3.1-flash-lite-preview',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
+    'gemini-3.1-pro-preview',
+    'gemini-pro-latest',
+    'gemini-3.8-flash',
+    'gemini-flash-latest',
   ]);
 
   const liveModels = rankByPreference(rawLive, [
@@ -294,6 +295,12 @@ export async function resolveTextModelsForIntent(
     const pros = all.filter((m) => m.includes('pro') && !fullFlash.includes(m));
     const rest = all.filter((m) => !fullFlash.includes(m) && !pros.includes(m));
     ranked = [...fullFlash, ...pros, ...rest];
+  }
+  if (process.env.VITEST !== 'true') {
+    const preferred = readSettingsFile().preferredTextModel?.trim();
+    if (preferred) {
+      ranked = [preferred, ...ranked.filter((m) => m !== preferred)];
+    }
   }
   return prioritizeHealthyModels(ranked);
 }

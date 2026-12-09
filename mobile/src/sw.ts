@@ -2,6 +2,7 @@ interface SwClient {
   url: string;
   postMessage: (msg: unknown) => void;
   navigate?: (url: string) => Promise<unknown>;
+  focus?: () => Promise<unknown>;
 }
 
 interface SwScope {
@@ -97,9 +98,11 @@ sw.addEventListener('fetch', (event) => {
 });
 
 sw.addEventListener('push', (event) => {
-  const data = ((): { title?: string; body?: string; url?: string } => {
+  const data = ((): { title?: string; body?: string; url?: string; tag?: string; vibrate?: number[] } => {
     try {
-      const parsed = event.data?.json?.() as { title?: string; body?: string; url?: string } | undefined;
+      const parsed = event.data?.json?.() as
+        | { title?: string; body?: string; url?: string; tag?: string; vibrate?: number[] }
+        | undefined;
       return parsed || { title: 'جسر', body: '' };
     } catch {
       return { title: 'جسر', body: event.data?.text?.() || '' };
@@ -109,13 +112,43 @@ sw.addEventListener('push', (event) => {
     sw.registration.showNotification(data.title || 'جسر', {
       body: data.body || '',
       icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      ...(data.tag ? { tag: data.tag, renotify: true } : {}),
+      requireInteraction: true,
+      ...(Array.isArray(data.vibrate) ? { vibrate: data.vibrate } : {}),
       data: { url: data.url || '/' },
-    })
+    } as NotificationOptions)
   );
 });
 
 sw.addEventListener('notificationclick', (event) => {
   event.notification?.close();
   const targetUrl = event.notification?.data?.url || '/';
-  event.waitUntil?.(sw.clients.openWindow(targetUrl));
+  event.waitUntil?.(
+    (async () => {
+      const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const existing = clients.find((c) => c.url.startsWith(sw.location.origin));
+      if (existing) {
+        try {
+          const parsed = new URL(targetUrl, sw.location.origin);
+          if (parsed.searchParams.get('autocall') === '1') {
+            existing.postMessage({
+              type: 'JISR_INCOMING_CALL',
+              topic: parsed.searchParams.get('topic') || 'لديك تنبيه مهم من جسر',
+              reason: parsed.searchParams.get('reason') || 'reminder',
+            });
+          } else if (typeof existing.navigate === 'function') {
+            await existing.navigate(targetUrl);
+          }
+          if (typeof existing.focus === 'function') {
+            await existing.focus();
+          }
+          return;
+        } catch {
+          // fallback to openWindow
+        }
+      }
+      await sw.clients.openWindow(targetUrl);
+    })()
+  );
 });

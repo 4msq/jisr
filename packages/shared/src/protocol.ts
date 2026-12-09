@@ -272,6 +272,23 @@ export type PcQuickCommand =
       >;
       stopOnError?: boolean;
       commandId?: string;
+    }
+  | {
+      kind: 'screen_overlay';
+      action: 'highlight' | 'island' | 'clear';
+      targetText?: string;
+      targetWindow?: string;
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      coordSpace?: 'screenshot' | 'normalized' | 'physical';
+      anchor?: 'center' | 'topleft';
+      label?: string;
+      color?: string;
+      durationMs?: number;
+      status?: 'running' | 'done' | 'error';
+      commandId?: string;
     };
 
 export type HudAnchorPosition =
@@ -290,7 +307,61 @@ export interface ClipboardEntryDto {
   sourceDeviceName: string;
   sourceKind: DeviceKind;
   text: string;
+  kind?: 'text' | 'url' | 'code' | 'image';
+  pinned?: boolean;
   createdAt: string;
+}
+
+export interface BackgroundMissionStepDto {
+  tool: string;
+  label: string;
+  ok: boolean;
+  detail?: string;
+  at: string;
+}
+
+export interface BackgroundMissionDto {
+  id: string;
+  accountId: string;
+  goal: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled';
+  currentStep: number;
+  totalSteps: number;
+  progressPct: number;
+  steps: BackgroundMissionStepDto[];
+  resultSummary: string | null;
+  notifyByCall: boolean;
+  errorText: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export type JisrPersonaMode = 'pilot' | 'balanced' | 'engineer';
+
+export type SmartTriggerEvent =
+  | 'battery_low'
+  | 'pdf_downloaded'
+  | 'download_done'
+  | 'build_done'
+  | 'cpu_high'
+  | 'ram_high';
+
+export type SmartTriggerAction =
+  | 'notify'
+  | 'interactive_call'
+  | 'power_saver_and_notify'
+  | 'offer_send_or_summarize_pdf'
+  | 'run_background_mission';
+
+export interface SmartTriggerRuleDto {
+  id: string;
+  nameAr: string;
+  event: SmartTriggerEvent;
+  threshold?: number;
+  action: SmartTriggerAction;
+  actionPrompt?: string;
+  enabled: boolean;
 }
 
 export type AssistantMemoryCategory = 'preference' | 'project' | 'folder' | 'person' | 'routine' | 'general';
@@ -501,6 +572,9 @@ export type WsServerMessage =
     }
   | { type: 'clipboard.updated'; entry: ClipboardEntryDto }
   | { type: 'pc.alert'; alert: PcAlertDto }
+  | { type: 'incoming.call'; callId: string; topic: string; reason: string; createdAt: string }
+  | { type: 'mission.updated'; mission: BackgroundMissionDto }
+  | { type: 'continuity.handoff'; title: string; url?: string; text?: string; source: 'desktop' | 'phone'; createdAt: string }
   | { type: 'guard.updated'; settings: GuardSettingsDto }
   | { type: 'pc.command'; reqId: string; phoneId: string; phoneName: string; cmd: PcQuickCommand }
   | { type: 'pc.command.result'; reqId: string; desktopId: string; ok: boolean; data?: Record<string, unknown>; error?: string }

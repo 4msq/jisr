@@ -25,6 +25,7 @@ import { navContextStore } from '../lib/navContext';
 import { downloadsHub, type CatalogDownloadProgress } from '../lib/downloadsHub';
 import { StateBox } from '../components/AsyncState';
 import { FilePreviewModal } from '../components/FilePreviewModal';
+import { ShareSheetSetupCard } from '../components/ShareSheetSetupCard';
 import { rtcSessionManager } from '../rtc/manager';
 import {
   fileTransferEngine,
@@ -961,6 +962,8 @@ export const FilesPage: React.FC = () => {
           )}
         </div>
       )}
+
+      <ShareSheetSetupCard />
 
       <FilePreviewModal
         file={previewState?.file ?? null}

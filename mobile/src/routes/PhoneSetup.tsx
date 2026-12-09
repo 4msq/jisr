@@ -4,6 +4,7 @@ import { Bell, CheckCircle2, MessageSquare, PhoneCall, ShieldCheck } from 'lucid
 import type { CallSettingsDto } from '@jisr/shared';
 import { apiFetch } from '../lib/api';
 import { StateBox } from '../components/AsyncState';
+import { FreeCallSettingsCard } from '../components/FreeCallSettingsCard';
 
 const COUNTRY_META: Record<string, { name: string; dial: string }> = {
   SA: { name: 'السعودية', dial: '+966' },
@@ -192,22 +193,11 @@ export const PhoneSetupPage: React.FC = () => {
 
   return (
     <div className="col">
-      {cfg?.isMock && (
-        <div className="state-box offline">
-          <strong>وضع اختبار — لا تُجرى مكالمات حقيقية</strong>
-          <div className="muted">
-            تعمل المكالمات الآن في وضع المحاكاة. يمكنك معاينة رموز OTP والرد على المكالمات من{' '}
-            <a href="/dev/calls" target="_blank" rel="noreferrer" className="ltr-inline">
-              /dev/calls
-            </a>
-            .
-          </div>
-        </div>
-      )}
+      <FreeCallSettingsCard />
 
       {error && <StateBox kind="error" title="تنبيه" reason={error} />}
       {infoMsg && <div className="badge badge-success">{infoMsg}</div>}
-      {returnTo && cfg?.phone?.verifiedAt && cfg?.phone?.consentAt && (
+      {returnTo && (
         <button
           type="button"
           className="btn btn-primary"
@@ -219,125 +209,14 @@ export const PhoneSetupPage: React.FC = () => {
         </button>
       )}
 
-      <div className="card col">
-        <div className="row-between">
-          <h2 className="card-title" style={{ margin: 0 }}>توثيق رقم الهاتف للمكالمات</h2>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/calls')}>
-            سجل المكالمات
-          </button>
-        </div>
-
-        <div className="muted" style={{ fontSize: '0.84rem' }}>{cfg?.pricingNote}</div>
-
-        <div className="field">
-          <label htmlFor="call-country">الدولة المدعومة</label>
-          <select
-            id="call-country"
-            className="select"
-            value={country}
-            onChange={(e) => {
-              const c = e.target.value;
-              setCountry(c);
-              if (COUNTRY_META[c]) setE164(COUNTRY_META[c].dial);
-            }}
-          >
-            {(cfg?.supportedCountries || ['SA']).map((c) => (
-              <option key={c} value={c}>
-                {COUNTRY_META[c]?.name || c} ({COUNTRY_META[c]?.dial || c})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="field">
-          <label htmlFor="call-phone">رقم الهاتف بالصيغة الدولية (E.164)</label>
-          <input
-            id="call-phone"
-            data-testid="phone-e164-input"
-            className="input ltr-inline"
-            dir="ltr"
-            value={e164}
-            onChange={(e) => setE164(e.target.value)}
-            placeholder="+9665XXXXXXXX"
-          />
-        </div>
-
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => void handleStartOtp()}>
-            إرسال رمز التحقق
-          </button>
-          {cfg?.phone?.verifiedAt && (
-            <span className="badge badge-success">
-              <CheckCircle2 size={14} /> موثّق
-            </span>
-          )}
-        </div>
-
-        {otpSent && (
-          <div className="row" style={{ marginTop: 6 }}>
-            <input
-              data-testid="phone-otp-input"
-              className="input ltr-inline"
-              dir="ltr"
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value)}
-              placeholder="رمز التحقق (OTP)"
-            />
-            <button type="button" className="btn btn-primary" onClick={() => void handleVerifyOtp()}>
-              تأكيد الرمز
-            </button>
-          </div>
-        )}
-
-        {cfg?.phone?.verifiedAt && (
-          <div className="col" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-            <label className="row" style={{ cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={consentChecked}
-                onChange={(e) => setConsentChecked(e.target.checked)}
-              />
-              <span>أوافق صراحةً على استقبال مكالمات تذكير صوتية من جسر على رقمي الموثّق.</span>
-            </label>
-            {!cfg.phone.consentAt && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!consentChecked}
-                onClick={() => void handleSaveConsent()}
-              >
-                <ShieldCheck size={16} />
-                <span>حفظ الموافقة</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {cfg?.phone?.verifiedAt && cfg?.phone?.consentAt && (
-          <div className="row" style={{ flexWrap: 'wrap', paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-            <label className="row">
-              <span>تأخير (ثانية):</span>
-              <input
-                type="number"
-                min={0}
-                max={300}
-                className="input"
-                style={{ width: 90 }}
-                value={delaySec}
-                onChange={(e) => setDelaySec(Number(e.target.value))}
-              />
-            </label>
-            <button type="button" className="btn btn-primary" onClick={() => void handleTestCall()}>
-              <PhoneCall size={16} />
-              <span>مكالمة اختبار</span>
-            </button>
-          </div>
-        )}
-      </div>
-
       {cfg && (
         <div className="card col">
-          <h2 className="card-title">تفضيلات الاتصال وساعات الهدوء</h2>
+          <div className="row-between">
+            <h2 className="card-title" style={{ margin: 0 }}>تفضيلات تذكيرات الاتصال وساعات الهدوء</h2>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/calls')}>
+              سجل المكالمات
+            </button>
+          </div>
 
           <label className="row-between">
             <strong>تفعيل المكالمات التذكيرية</strong>
@@ -448,6 +327,120 @@ export const PhoneSetupPage: React.FC = () => {
           </button>
         </div>
       )}
+
+      <details className="card col" style={{ opacity: 0.85 }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem' }}>
+          خيار متقدم (اختياري): ربط رقم هاتف تقليدي عبر Twilio (غير مطلوب لمكالمات جسر التفاعلية)
+        </summary>
+        <div className="col" style={{ marginTop: 12 }}>
+          <div className="muted" style={{ fontSize: '0.82rem' }}>{cfg?.pricingNote}</div>
+
+          <div className="field">
+            <label htmlFor="call-country">الدولة المدعومة</label>
+            <select
+              id="call-country"
+              className="select"
+              value={country}
+              onChange={(e) => {
+                const c = e.target.value;
+                setCountry(c);
+                if (COUNTRY_META[c]) setE164(COUNTRY_META[c].dial);
+              }}
+            >
+              {(cfg?.supportedCountries || ['SA']).map((c) => (
+                <option key={c} value={c}>
+                  {COUNTRY_META[c]?.name || c} ({COUNTRY_META[c]?.dial || c})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="call-phone">رقم الهاتف بالصيغة الدولية (E.164)</label>
+            <input
+              id="call-phone"
+              data-testid="phone-e164-input"
+              className="input ltr-inline"
+              dir="ltr"
+              value={e164}
+              onChange={(e) => setE164(e.target.value)}
+              placeholder="+9665XXXXXXXX"
+            />
+          </div>
+
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleStartOtp()}>
+              إرسال رمز التحقق
+            </button>
+            {cfg?.phone?.verifiedAt && (
+              <span className="badge badge-success">
+                <CheckCircle2 size={14} /> موثّق
+              </span>
+            )}
+          </div>
+
+          {otpSent && (
+            <div className="row" style={{ marginTop: 6 }}>
+              <input
+                data-testid="phone-otp-input"
+                className="input ltr-inline"
+                dir="ltr"
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)}
+                placeholder="رمز التحقق (OTP)"
+              />
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleVerifyOtp()}>
+                تأكيد الرمز
+              </button>
+            </div>
+          )}
+
+          {cfg?.phone?.verifiedAt && (
+            <div className="col" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+              <label className="row" style={{ cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                />
+                <span>أوافق صراحةً على استقبال مكالمات تذكير صوتية من جسر على رقمي الموثّق.</span>
+              </label>
+              {!cfg.phone.consentAt && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={!consentChecked}
+                  onClick={() => void handleSaveConsent()}
+                >
+                  <ShieldCheck size={16} />
+                  <span>حفظ الموافقة</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {cfg?.phone?.verifiedAt && cfg?.phone?.consentAt && (
+            <div className="row" style={{ flexWrap: 'wrap', paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+              <label className="row">
+                <span>تأخير (ثانية):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  className="input"
+                  style={{ width: 90 }}
+                  value={delaySec}
+                  onChange={(e) => setDelaySec(Number(e.target.value))}
+                />
+              </label>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleTestCall()}>
+                <PhoneCall size={16} />
+                <span>مكالمة اختبار</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 };

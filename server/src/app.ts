@@ -28,6 +28,9 @@ import { registerShortcutRoutes } from './routes/shortcuts.js';
 import { registerSceneRoutes } from './routes/scenes.js';
 import { registerGuardRoutes } from './routes/guard.js';
 import { registerMailRoutes } from './routes/mail.js';
+import { registerSearchRoutes } from './routes/search.js';
+import { registerMissionRoutes } from './routes/missions.js';
+import { registerTriggerRoutes } from './routes/triggers.js';
 import { ProactiveJarvisScheduler } from './proactive/scheduler.js';
 import { registerTtsRoutes } from './live/ttsRoute.js';
 import { registerLiveProxy } from './live/liveProxy.js';
@@ -81,7 +84,7 @@ export async function createApp(
   await app.register(websocket);
 
   const db = openDatabase(config.databasePath);
-  runMigrations(db);
+  runMigrations(db, config.migrationsDir);
   const push = new PushService(db, config);
   const hub = new WsHub(db, now, push);
 
@@ -89,7 +92,7 @@ export async function createApp(
     config.callProvider === 'twilio' && config.twilioAccountSid && config.twilioAuthToken
       ? new TwilioCallProvider(config)
       : new MockCallProvider(now);
-  const scheduler = new CallScheduler(db, config, callProvider, push, now);
+  const scheduler = new CallScheduler(db, config, callProvider, push, now, hub);
   const assistant = new AssistantEngine(db, config, hub, scheduler, now);
 
   if (opts.startScheduler) {
@@ -121,6 +124,26 @@ export async function createApp(
     };
   });
 
+  // Allow local desktop client to update detected Tailscale URL dynamically at runtime
+  app.post('/api/network/tailscale', async (req, reply) => {
+    const ip = req.ip || '';
+    const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    if (!isLoopback) {
+      return reply.code(403).send({ error: 'مسموح من الجهاز المحلي فقط' });
+    }
+    const body = (req.body || {}) as { tailscaleUrl?: string | null };
+    const nextUrl = typeof body.tailscaleUrl === 'string' ? body.tailscaleUrl.trim().replace(/\/+$/, '') : '';
+    if (nextUrl && /^https?:\/\/(100\.\d+\.\d+\.\d+|[a-zA-Z0-9.-]+\.ts\.net)(:\d+)?$/.test(nextUrl)) {
+      config.tailscaleUrl = nextUrl;
+      if (config.publicUrl.includes('127.0.0.1') || config.publicUrl.includes('localhost')) {
+        config.publicUrl = nextUrl;
+      }
+    } else if (!nextUrl) {
+      config.tailscaleUrl = '';
+    }
+    return { ok: true, tailscaleUrl: config.tailscaleUrl || null };
+  });
+
   app.register(async (wsApp) => {
     wsApp.get('/ws', { websocket: true }, (socket) => {
       hub.handleConnection(socket);
@@ -135,26 +158,31 @@ export async function createApp(
   registerTaskRoutes(app, db, hub, now, (accountId, taskIds) => {
     scheduler.reconcileAccountTasks(accountId, taskIds);
   });
-  registerCallRoutes(app, db, config, callProvider, scheduler, now);
+  registerCallRoutes(app, db, config, callProvider, scheduler, now, hub, push);
   registerAssistantRoutes(app, db, assistant);
   registerAiRoutes(app, db, config);
   registerDownloadRoutes(app, db, hub, now);
   registerClipboardRoutes(app, db, hub);
   registerMemoryRoutes(app, db);
   registerBriefingRoutes(app, db, hub);
-  registerAlertRoutes(app, db, hub, push);
+  registerAlertRoutes(app, db, hub, push, config);
   registerShortcutRoutes(app, db, hub, config);
   registerSceneRoutes(app, db, hub);
   registerGuardRoutes(app, db, hub, push);
   registerMailRoutes(app, db);
+  registerSearchRoutes(app, db);
+  registerMissionRoutes(app, db, hub, push, config);
+  registerTriggerRoutes(app, db, hub, push, config);
   registerIosProfileRoutes(app, config);
 
-  const proactiveScheduler = new ProactiveJarvisScheduler(db, hub, push, now);
+  const proactiveScheduler = new ProactiveJarvisScheduler(db, hub, push, now, config);
   if (opts.startScheduler !== false) {
     proactiveScheduler.start();
   }
   registerTtsRoutes(app, db, config);
-  registerLiveProxy(app, db, hub, config);
+  registerLiveProxy(app, db, hub, config, (accountId, taskIds) => {
+    scheduler.reconcileAccountTasks(accountId, taskIds);
+  });
   registerWakeRoutes(app, db, config);
 
   // Serve built mobile PWA when available (always fresh index.html & sw.js so updates land immediately on the single permanent IP link)
@@ -172,12 +200,17 @@ export async function createApp(
           base === 'index.html' ||
           base === 'sw.js' ||
           base === 'registersw.js' ||
-          base === 'manifest.webmanifest' ||
-          base === 'icon.svg' ||
-          base === 'apple-touch-icon.png'
+          base === 'manifest.webmanifest'
         ) {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
           res.setHeader('Pragma', 'no-cache');
+        } else if (
+          base === 'apple-touch-icon.png' ||
+          base.startsWith('icon-') ||
+          base === 'icon.svg'
+        ) {
+          // CRITICAL for iOS Safari "Add to Home Screen": SpringBoard refuses to save icons served with no-store!
+          res.setHeader('Cache-Control', 'public, max-age=3600');
         } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         } else {
@@ -196,6 +229,18 @@ export async function createApp(
       ) {
         return reply.code(404).send({ error: 'المسار غير موجود' });
       }
+      // Serve iOS Safari probed apple-touch-icon aliases directly as PNG (never fall through to index.html!)
+      const cleanUrl = (req.url || '').split('?')[0];
+      if (/^\/apple-touch-icon(?:-[\dx]+)?(?:-precomposed)?\.png$/i.test(cleanUrl)) {
+        const iconFile = path.join(config.mobileDistDir, 'apple-touch-icon.png');
+        if (fs.existsSync(iconFile)) {
+          return reply
+            .header('Cache-Control', 'public, max-age=3600')
+            .type('image/png')
+            .send(fs.readFileSync(iconFile));
+        }
+      }
+
       const indexHtml = path.join(config.mobileDistDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
         return reply

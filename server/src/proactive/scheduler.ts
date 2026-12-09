@@ -1,9 +1,15 @@
 import { DateTime } from 'luxon';
 import { expandTasksInRange, formatTime12Ar, type PcAlertDto } from '@jisr/shared';
 import type { Db } from '../db.js';
+import type { ServerConfig } from '../config.js';
 import type { WsHub } from '../ws/hub.js';
 import type { PushService } from '../push.js';
 import { newId } from '../crypto.js';
+import {
+  dispatchFreeInteractiveCall,
+  getFreeCallSettings,
+  hasExternalFreeCallConfigured,
+} from '../calls/freeCallProvider.js';
 import { rowToTaskRecord, type RawTaskRow } from '../routes/tasks.js';
 
 export class ProactiveJarvisScheduler {
@@ -14,7 +20,8 @@ export class ProactiveJarvisScheduler {
     private db: Db,
     private hub: WsHub,
     private push: PushService,
-    private now: () => Date = () => new Date()
+    private now: () => Date = () => new Date(),
+    private config?: ServerConfig
   ) {}
 
   start() {
@@ -94,13 +101,26 @@ export class ProactiveJarvisScheduler {
           };
 
           this.hub.sendToAccountAllDevices(acc.id, { type: 'pc.alert', alert });
-          void this.push
-            .sendToAccountPhones(acc.id, {
-              title: `جسر · ${title}`,
-              body,
-              url: '/tasks',
-            })
-            .catch(() => {});
+          const freeCfg = this.config ? getFreeCallSettings(this.config) : null;
+          if (this.config && freeCfg && freeCfg.enableForAlerts && hasExternalFreeCallConfigured(freeCfg)) {
+            void dispatchFreeInteractiveCall({
+              accountId: acc.id,
+              topic: `${occ.task.title} بعد ${diffMin} دقيقة (الساعة ${formatTime12Ar(occ.startTime)})`,
+              spokenMessage: body,
+              reason: 'alert',
+              config: this.config,
+              hub: this.hub,
+              push: this.push,
+            }).catch(() => {});
+          } else {
+            void this.push
+              .sendToAccountPhones(acc.id, {
+                title: `جسر · ${title}`,
+                body,
+                url: `/?autocall=1&topic=${encodeURIComponent(body.slice(0, 180))}&reason=alert`,
+              })
+              .catch(() => {});
+          }
         }
       }
     }

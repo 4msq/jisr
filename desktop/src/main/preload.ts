@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('jisrDesktop', {
   setAutoLaunch: (enabled: boolean) => ipcRenderer.invoke('jisr:setAutoLaunch', enabled),
   setTheme: (theme: 'dark' | 'light' | 'najdi' | 'gazelle') => ipcRenderer.invoke('jisr:setTheme', theme),
   setAssistantFullControl: (enabled: boolean) => ipcRenderer.invoke('jisr:setAssistantFullControl', enabled),
+  acceptFirstRunConsent: (assistantFullControl: boolean) =>
+    ipcRenderer.invoke('jisr:acceptFirstRunConsent', assistantFullControl),
   getAiStatus: () => ipcRenderer.invoke('jisr:getAiStatus'),
   setAiKey: (apiKey: string) => ipcRenderer.invoke('jisr:setAiKey', apiKey),
   confirmAssistantAction: (token: string, approve: boolean) =>
@@ -80,4 +82,16 @@ contextBridge.exposeInMainWorld('jisrDesktop', {
   filesGetSendSha256: (transferId: string) => ipcRenderer.invoke('jisr:filesGetSendSha256', transferId),
   filesFinishSend: (transferId: string) => ipcRenderer.invoke('jisr:filesFinishSend', transferId),
   filesChannelReady: () => ipcRenderer.invoke('jisr:filesChannelReady'),
+  captureScreenFrame: () => ipcRenderer.invoke('jisr:captureScreenFrame'),
+
+  // Auto-updater
+  getUpdateStatus: () => ipcRenderer.invoke('jisr:getUpdateStatus'),
+  checkForUpdates: () => ipcRenderer.invoke('jisr:checkForUpdates'),
+  installUpdateNow: () => ipcRenderer.invoke('jisr:installUpdateNow'),
+
+  // Tailscale integration
+  getTailscaleStatus: () => ipcRenderer.invoke('jisr:getTailscaleStatus'),
+  refreshTailscale: () => ipcRenderer.invoke('jisr:refreshTailscale'),
+  installTailscale: () => ipcRenderer.invoke('jisr:installTailscale'),
+  loginTailscale: () => ipcRenderer.invoke('jisr:loginTailscale'),
 });
