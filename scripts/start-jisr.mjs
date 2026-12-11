@@ -350,6 +350,7 @@ async function main() {
     ...(selfSigned ? { NODE_TLS_REJECT_UNAUTHORIZED: '0' } : {}),
   };
 
+  let desktopCrashRestarts = 0;
   const spawnDesktop = () => {
     let child;
     if (fs.existsSync(electronExe)) {
@@ -370,15 +371,20 @@ async function main() {
       });
     }
     children.push(child);
-    child.on('exit', () => {
+    child.on('exit', (code) => {
       const idx = children.indexOf(child);
       if (idx >= 0) children.splice(idx, 1);
       if (shuttingDown) return;
-      if (startBackground) {
-        // In silent background mode, keep the server alive and auto-revive the hidden PC agent!
+      // Exit code 0 (clean quit) or 42 (another instance already running) must NEVER respawn in a loop!
+      if (code === 0 || code === 42) {
+        process.exit(0);
+        return;
+      }
+      if (startBackground && desktopCrashRestarts < 3) {
+        desktopCrashRestarts++;
         setTimeout(() => {
           if (!shuttingDown) spawnDesktop();
-        }, 3000);
+        }, 5000);
       } else {
         // Closing/quitting the Desktop UI NEVER kills the detached background server or phone link!
         process.exit(0);

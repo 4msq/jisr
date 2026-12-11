@@ -73,15 +73,18 @@ let hasSingleInstanceLock = true;
 if (!isTestTargetMode && !hasCustomDataDir && !process.env.JISR_CLOSE_EXITS) {
   hasSingleInstanceLock = app.requestSingleInstanceLock();
   if (!hasSingleInstanceLock) {
-    app.exit(0);
+    // Exit code 42 signals supervisors that another Jisr instance is already running (do not respawn).
+    app.exit(42);
   } else {
-    app.on('second-instance', () => {
+    app.on('second-instance', (_event, argv) => {
+      // Background/autostart launches must NEVER steal focus or pop the window back up!
+      if (Array.isArray(argv) && (argv.includes('--background') || argv.includes('--hidden'))) {
+        return;
+      }
       if (mainWin && !mainWin.isDestroyed()) {
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.show();
-        mainWin.setAlwaysOnTop(true);
         mainWin.focus();
-        mainWin.setAlwaysOnTop(false);
       } else if (app.isReady()) {
         createMainWindow();
       }
@@ -917,9 +920,7 @@ app.whenReady().then(async () => {
       if (mainWin && !mainWin.isDestroyed()) {
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.show();
-        mainWin.setAlwaysOnTop(true);
         mainWin.focus();
-        mainWin.setAlwaysOnTop(false);
       }
       try {
         if (Notification.isSupported()) {
