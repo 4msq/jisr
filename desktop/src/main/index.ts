@@ -27,6 +27,11 @@ import {
   startTailscaleLogin,
   type TailscaleStatus,
 } from './tailscale.js';
+import {
+  connectLocalAiToJisrServer,
+  detectLocalAiStatus,
+  installAndConnectGemma4,
+} from './localAi.js';
 import { makeKeepBothFilename, type DesktopTheme, type PcQuickCommand } from '@jisr/shared';
 
 app.commandLine.appendSwitch('enable-features', 'MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport');
@@ -1308,6 +1313,37 @@ app.whenReady().then(async () => {
     const res = await startTailscaleLogin();
     setTimeout(() => void tailscaleMonitor?.refresh(), 4000);
     return res;
+  });
+
+  ipcMain.handle('jisr:getLocalAiStatus', async (_e, model?: string) => {
+    return detectLocalAiStatus(store.getServerUrl(), model || 'gemma4:e2b');
+  });
+  ipcMain.handle('jisr:installLocalGemma4', async (_e, model?: string) => {
+    const targetModel = (model || 'gemma4:e2b').trim();
+    const cur = await detectLocalAiStatus(store.getServerUrl(), targetModel);
+    if (!cur.ollamaInstalled || !cur.models.includes(targetModel)) {
+      const confirm = await dialog.showMessageBox(mainWin!, {
+        type: 'question',
+        buttons: ['تثبيت وربط الآن', 'إلغاء'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'تثبيت وربط Gemma 4 محليًا',
+        message: `سيتم تثبيت محرك Ollama (إن لم يكن مثبّتًا) وتحميل نموذج ${targetModel} محليًا (~4.6 GB) وربطه مباشرة بتطبيق جسر. هل تريد المتابعة؟`,
+      });
+      if (confirm.response !== 0) {
+        return { ...cur, canceled: true };
+      }
+    }
+    return installAndConnectGemma4(store.getServerUrl(), targetModel, (st) => {
+      emitToApp('localAi:status', st);
+    });
+  });
+  ipcMain.handle('jisr:connectLocalGemma4', async (_e, provider: 'ollama' | 'gemini', model?: string) => {
+    const targetModel = (model || 'gemma4:e2b').trim();
+    const res = await connectLocalAiToJisrServer(store.getServerUrl(), provider, targetModel);
+    const st = await detectLocalAiStatus(store.getServerUrl(), targetModel);
+    emitToApp('localAi:status', st);
+    return { ...res, status: st };
   });
 
   ipcMain.handle('jisr:setServerUrl', async (_e, url: string) => {

@@ -7,11 +7,15 @@ import {
   clearGeminiApiKey,
   discoverGeminiModels,
   getGeminiApiKey,
+  getLocalAiSettings,
   resolveLiveModels,
+  resolveLocalGemmaModel,
   resolveTextModels,
   resolveTtsModel,
   setGeminiApiKey,
+  setLocalAiSettings,
 } from '../assistant/aiConfig.js';
+import { clearOllamaStatusCache, getOllamaStatus } from '../assistant/ollama.js';
 
 const setKeySchema = z.object({
   apiKey: z.string().trim().min(10, 'مفتاح Gemini قصير جدًا').max(256),
@@ -22,10 +26,12 @@ export function registerAiRoutes(app: FastifyInstance, db: Db, config: ServerCon
   const requireAuth = makeAuthPreHandler(db, false);
 
   app.get('/api/ai/status', { preHandler: requireAuth }, async () => {
-    const key = getGeminiApiKey(config);
-    if (!key) {
+    const [key, localGemma] = [getGeminiApiKey(config), await resolveLocalGemmaModel()];
+    if (!key && !localGemma) {
       return {
         configured: false,
+        provider: null,
+        localModel: null,
         textModel: null,
         textModels: [],
         liveModels: [],
@@ -33,16 +39,25 @@ export function registerAiRoutes(app: FastifyInstance, db: Db, config: ServerCon
       };
     }
 
-    const [textModels, liveModels, ttsModel] = await Promise.all([
-      resolveTextModels(config),
-      resolveLiveModels(config),
-      resolveTtsModel(config),
-    ]);
+    const [textModels, liveModels, ttsModel] = key
+      ? await Promise.all([
+          resolveTextModels(config),
+          resolveLiveModels(config),
+          resolveTtsModel(config),
+        ])
+      : [[], [], null];
+
+    const primaryText = localGemma ? `ollama/${localGemma.model}` : (textModels[0] ?? null);
+    const mergedTextModels = localGemma
+      ? [`ollama/${localGemma.model}`, ...textModels]
+      : textModels;
 
     return {
       configured: true,
-      textModel: textModels[0] ?? null,
-      textModels,
+      provider: localGemma ? 'ollama' : 'gemini',
+      localModel: localGemma?.model ?? null,
+      textModel: primaryText,
+      textModels: mergedTextModels,
       liveModels,
       ttsModel,
     };
@@ -81,5 +96,53 @@ export function registerAiRoutes(app: FastifyInstance, db: Db, config: ServerCon
   app.delete('/api/ai/key', { preHandler: requireAuth }, async () => {
     clearGeminiApiKey(config);
     return { ok: true, configured: false };
+  });
+
+  // Loopback-only local Gemma 4 status & direct connection endpoints for Desktop app
+  const isLoopbackIp = (ip: string | undefined) =>
+    ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+
+  app.get('/api/ai/local/status', async (req, reply) => {
+    if (!isLoopbackIp(req.ip)) {
+      return reply.code(403).send({ error: 'مسموح من الجهاز المحلي فقط' });
+    }
+    const cfg = getLocalAiSettings();
+    const st = await getOllamaStatus(cfg.baseUrl, cfg.model);
+    return {
+      ok: true,
+      provider: cfg.provider,
+      preferredModel: cfg.model,
+      baseUrl: cfg.baseUrl,
+      available: st.available,
+      activeModel: st.activeModel,
+      models: st.models,
+    };
+  });
+
+  app.post('/api/ai/local/connect', async (req, reply) => {
+    if (!isLoopbackIp(req.ip)) {
+      return reply.code(403).send({ error: 'مسموح من الجهاز المحلي فقط' });
+    }
+    const body = (req.body || {}) as {
+      provider?: 'ollama' | 'gemini';
+      model?: string;
+      baseUrl?: string;
+    };
+    const provider = body.provider === 'gemini' ? 'gemini' : 'ollama';
+    const next = setLocalAiSettings({
+      provider,
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+    });
+    clearOllamaStatusCache();
+    const st = provider === 'ollama' ? await getOllamaStatus(next.baseUrl, next.model) : null;
+    return {
+      ok: true,
+      provider: next.provider,
+      model: next.model,
+      baseUrl: next.baseUrl,
+      available: provider === 'ollama' ? Boolean(st?.available) : Boolean(getGeminiApiKey(config)),
+      activeModel: provider === 'ollama' ? (st?.activeModel ?? null) : null,
+    };
   });
 }

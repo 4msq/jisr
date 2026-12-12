@@ -80,7 +80,35 @@ interface DesktopApi {
   refreshTailscale: () => Promise<TailscaleStatusInfo | null>;
   installTailscale: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
   loginTailscale: () => Promise<{ ok: boolean; authUrl?: string; error?: string }>;
+  getLocalAiStatus: (model?: string) => Promise<LocalAiStatusInfo>;
+  installLocalGemma4: (model?: string) => Promise<LocalAiStatusInfo & { canceled?: boolean }>;
+  connectLocalGemma4: (
+    provider: 'ollama' | 'gemini',
+    model?: string
+  ) => Promise<{ ok: boolean; error?: string; status: LocalAiStatusInfo }>;
   onEvent: (cb: (event: string, payload: unknown) => void) => () => void;
+}
+
+interface LocalAiStatusInfo {
+  phase:
+    | 'not_installed'
+    | 'service_stopped'
+    | 'model_missing'
+    | 'installing_ollama'
+    | 'starting_service'
+    | 'pulling_model'
+    | 'connecting'
+    | 'ready'
+    | 'error';
+  ollamaInstalled: boolean;
+  serviceRunning: boolean;
+  connectedToJisr: boolean;
+  baseUrl: string;
+  activeModel: string | null;
+  models: string[];
+  percent?: number;
+  message: string;
+  checkedAt: string;
 }
 
 interface TailscaleStatusInfo {
@@ -210,6 +238,9 @@ const App: React.FC = () => {
   const [tailscaleSkipped, setTailscaleSkipped] = useState(false);
   const [tailscaleBusy, setTailscaleBusy] = useState(false);
   const [consentFullControl, setConsentFullControl] = useState(true);
+  const [localAiInfo, setLocalAiInfo] = useState<LocalAiStatusInfo | null>(null);
+  const [localAiModel, setLocalAiModel] = useState<'gemma4:e2b' | 'gemma4:e4b'>('gemma4:e2b');
+  const [localAiBusy, setLocalAiBusy] = useState(false);
 
   const applyDocTheme = (th?: DesktopTheme) => {
     const root = document.documentElement;
@@ -263,6 +294,7 @@ const App: React.FC = () => {
     void load();
     void window.jisrDesktop.getUpdateStatus().then(setUpdateInfo).catch(() => {});
     void window.jisrDesktop.getTailscaleStatus().then(setTailscaleInfo).catch(() => {});
+    void window.jisrDesktop.getLocalAiStatus().then(setLocalAiInfo).catch(() => {});
     return window.jisrDesktop.onEvent((ev, payload) => {
       if (ev === 'updater:status') {
         setUpdateInfo(payload as UpdateStatusInfo);
@@ -270,6 +302,10 @@ const App: React.FC = () => {
       }
       if (ev === 'tailscale:status') {
         setTailscaleInfo(payload as TailscaleStatusInfo);
+        return;
+      }
+      if (ev === 'localAi:status') {
+        setLocalAiInfo(payload as LocalAiStatusInfo);
         return;
       }
       if (ev === 'state:refresh') {
@@ -1112,6 +1148,117 @@ const App: React.FC = () => {
                   <div style={{ width: `${Math.min(100, Math.max(0, updateInfo.percent))}%`, height: '100%', background: '#38bdf8', transition: 'width 200ms ease' }} />
                 </div>
               )}
+            </section>
+
+            <section className="card col">
+              <div className="row-between">
+                <div>
+                  <h2 style={{ margin: 0 }}>ذكاء جسر المحلي — Gemma 4 (Ollama)</h2>
+                  <div className="sub">
+                    {localAiInfo?.message || 'تشغيل ذكاء جسر محليًا بالكامل بدون مفتاح API أو قيود استهلاك.'}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  {localAiInfo?.connectedToJisr && (
+                    <span className="badge ok">مربوط مباشرة</span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={localAiBusy}
+                    onClick={() => {
+                      setLocalAiBusy(true);
+                      void window.jisrDesktop
+                        .getLocalAiStatus(localAiModel)
+                        .then(setLocalAiInfo)
+                        .finally(() => setLocalAiBusy(false));
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>فحص</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  className="input"
+                  style={{ maxWidth: 260 }}
+                  value={localAiModel}
+                  disabled={localAiBusy}
+                  onChange={(e) => setLocalAiModel(e.target.value as 'gemma4:e2b' | 'gemma4:e4b')}
+                >
+                  <option value="gemma4:e2b">Gemma 4 e2b — سريع (موصى به لـ 4–6GB VRAM)</option>
+                  <option value="gemma4:e4b">Gemma 4 e4b — أعمق (لـ 8GB+ VRAM)</option>
+                </select>
+
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={localAiBusy}
+                  onClick={() => {
+                    setLocalAiBusy(true);
+                    void window.jisrDesktop
+                      .installLocalGemma4(localAiModel)
+                      .then((st) => {
+                        if (st) setLocalAiInfo(st);
+                        return window.jisrDesktop.getAiStatus().then((a) =>
+                          setAiStatus({ configured: a.configured, textModel: a.textModel })
+                        );
+                      })
+                      .catch(() => {})
+                      .finally(() => setLocalAiBusy(false));
+                  }}
+                >
+                  <Download size={14} />
+                  <span>
+                    {localAiBusy
+                      ? 'جارٍ التثبيت والربط…'
+                      : localAiInfo?.phase === 'ready' && localAiInfo.models.includes(localAiModel)
+                        ? 'ربط مباشر بـ جسر'
+                        : 'تثبيت وربط Gemma 4 محليًا'}
+                  </span>
+                </button>
+
+                {localAiInfo?.connectedToJisr && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={localAiBusy}
+                    onClick={() => {
+                      setLocalAiBusy(true);
+                      void window.jisrDesktop
+                        .connectLocalGemma4('gemini', localAiModel)
+                        .then((r) => {
+                          if (r?.status) setLocalAiInfo(r.status);
+                          return window.jisrDesktop.getAiStatus().then((a) =>
+                            setAiStatus({ configured: a.configured, textModel: a.textModel })
+                          );
+                        })
+                        .catch(() => {})
+                        .finally(() => setLocalAiBusy(false));
+                    }}
+                  >
+                    تبديل إلى Gemini السحابي
+                  </button>
+                )}
+              </div>
+
+              {(localAiInfo?.phase === 'installing_ollama' ||
+                localAiInfo?.phase === 'pulling_model' ||
+                localAiInfo?.phase === 'connecting') &&
+                typeof localAiInfo.percent === 'number' && (
+                  <div style={{ width: '100%', height: 7, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, Math.max(2, localAiInfo.percent))}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #38bdf8, #34d399)',
+                        transition: 'width 250ms ease',
+                      }}
+                    />
+                  </div>
+                )}
             </section>
 
             <section className="card col">

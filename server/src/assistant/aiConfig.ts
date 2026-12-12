@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, type ServerConfig } from '../config.js';
+import { clearOllamaStatusCache, getOllamaStatus } from './ollama.js';
 
 const AI_SETTINGS_PATH = path.join(DATA_DIR, 'ai-settings.json');
 
@@ -9,7 +10,54 @@ interface AiSettingsFile {
   preferredTextModel?: string;
   preferredVoice?: string;
   unrestrictedPcControl?: boolean;
+  localProvider?: 'ollama' | 'gemini';
+  localModel?: string;
+  ollamaUrl?: string;
   updatedAt?: string;
+}
+
+export interface LocalAiSettings {
+  provider: 'ollama' | 'gemini';
+  model: string;
+  baseUrl: string;
+}
+
+export function getLocalAiSettings(): LocalAiSettings {
+  if (process.env.VITEST === 'true' && process.env.JISR_TEST_OLLAMA !== '1') {
+    return {
+      provider: 'gemini',
+      model: 'gemma4:e2b',
+      baseUrl: 'http://127.0.0.1:11434',
+    };
+  }
+  const f = readSettingsFile();
+  return {
+    provider: f.localProvider === 'gemini' ? 'gemini' : 'ollama',
+    model: (process.env.OLLAMA_MODEL || f.localModel || 'gemma4:e2b').trim(),
+    baseUrl: (process.env.OLLAMA_BASE_URL || f.ollamaUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, ''),
+  };
+}
+
+export function setLocalAiSettings(patch: Partial<LocalAiSettings>): LocalAiSettings {
+  const cur = readSettingsFile();
+  const next: AiSettingsFile = {
+    ...cur,
+    ...(patch.provider ? { localProvider: patch.provider } : {}),
+    ...(patch.model ? { localModel: patch.model.trim() } : {}),
+    ...(patch.baseUrl ? { ollamaUrl: patch.baseUrl.trim().replace(/\/+$/, '') } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  writeSettingsFile(next);
+  clearOllamaStatusCache();
+  return getLocalAiSettings();
+}
+
+export async function resolveLocalGemmaModel(): Promise<{ baseUrl: string; model: string } | null> {
+  const cfg = getLocalAiSettings();
+  if (cfg.provider !== 'ollama') return null;
+  const st = await getOllamaStatus(cfg.baseUrl, cfg.model);
+  if (!st.available || !st.activeModel) return null;
+  return { baseUrl: st.baseUrl, model: st.activeModel };
 }
 
 interface DiscoveredModelsCache {

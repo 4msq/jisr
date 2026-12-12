@@ -5,9 +5,11 @@ import {
   getGeminiApiKey,
   markModelUnavailable,
   prioritizeHealthyModels,
+  resolveLocalGemmaModel,
   resolveTextModels,
   resolveTextModelsForIntent,
 } from './aiConfig.js';
+import { generateWithOllama } from './ollama.js';
 import {
   PC_TOOL_DECLARATIONS,
   executePcTool,
@@ -224,8 +226,9 @@ export async function runGeminiAgentLoop(params: {
   maxTurns?: number;
 }): Promise<GeminiAgentResult | null> {
   const { ctx, userText, history, nowIso, tz, viewOnly, maxTurns = 12 } = params;
+  const localGemma = await resolveLocalGemmaModel();
   const apiKey = getGeminiApiKey(ctx.config);
-  if (!apiKey) return null;
+  if (!localGemma && !apiKey) return null;
 
   const personaProfile = ctx.accountId ? getPersonaAndTriggers(ctx.accountId, ctx.config) : null;
   const personaMode = personaProfile?.personaMode || 'balanced';
@@ -235,8 +238,8 @@ export async function runGeminiAgentLoop(params: {
       : personaMode === 'engineer'
         ? 'deep'
         : classifyPromptComplexity(userText);
-  const models = await resolveTextModelsForIntent(ctx.config, tier);
-  if (models.length === 0) return null;
+  const models = apiKey ? await resolveTextModelsForIntent(ctx.config, tier) : [];
+  if (!localGemma && models.length === 0) return null;
 
   const contents: GeminiContent[] = [];
   for (const h of history.slice(-12)) {
@@ -278,14 +281,45 @@ export async function runGeminiAgentLoop(params: {
   const loopStartedAt = Date.now();
 
   for (let turn = 0; turn < maxTurns; turn++) {
-    const { data, model } = await generateWithFallback(apiKey, models, {
-      systemInstruction,
-      contents,
-      tools: [{ functionDeclarations: PC_TOOL_DECLARATIONS }],
-      generationConfig: {
-        temperature: 0.3,
-      },
-    });
+    let data: GeminiGenerateResponse;
+    let model: string;
+    if (localGemma) {
+      try {
+        const localRes = await generateWithOllama({
+          baseUrl: localGemma.baseUrl,
+          model: localGemma.model,
+          systemText: systemInstruction.parts[0]?.text || '',
+          contents,
+          tools: PC_TOOL_DECLARATIONS,
+          temperature: 0.3,
+        });
+        data = localRes.data;
+        model = localRes.model;
+      } catch (localErr) {
+        if (!apiKey || models.length === 0) {
+          throw localErr;
+        }
+        const fb = await generateWithFallback(apiKey, models, {
+          systemInstruction,
+          contents,
+          tools: [{ functionDeclarations: PC_TOOL_DECLARATIONS }],
+          generationConfig: { temperature: 0.3 },
+        });
+        data = fb.data;
+        model = fb.model;
+      }
+    } else {
+      const fb = await generateWithFallback(apiKey, models, {
+        systemInstruction,
+        contents,
+        tools: [{ functionDeclarations: PC_TOOL_DECLARATIONS }],
+        generationConfig: {
+          temperature: 0.3,
+        },
+      });
+      data = fb.data;
+      model = fb.model;
+    }
     usedModel = model;
 
     const candidateContent = data.candidates?.[0]?.content;

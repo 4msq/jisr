@@ -1,6 +1,6 @@
 {
   "name": "@jisr/desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "جسر — عميل ويندوز لربط الجوال بالكمبيوتر الشخصي مع التحكم والمكالمات والمساعد الذكي",
   "author": "4msq",
   "private": true,

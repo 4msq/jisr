@@ -94,4 +94,10 @@ contextBridge.exposeInMainWorld('jisrDesktop', {
   refreshTailscale: () => ipcRenderer.invoke('jisr:refreshTailscale'),
   installTailscale: () => ipcRenderer.invoke('jisr:installTailscale'),
   loginTailscale: () => ipcRenderer.invoke('jisr:loginTailscale'),
+
+  // Local Gemma 4 (Ollama) installer & direct connector
+  getLocalAiStatus: (model?: string) => ipcRenderer.invoke('jisr:getLocalAiStatus', model),
+  installLocalGemma4: (model?: string) => ipcRenderer.invoke('jisr:installLocalGemma4', model),
+  connectLocalGemma4: (provider: 'ollama' | 'gemini', model?: string) =>
+    ipcRenderer.invoke('jisr:connectLocalGemma4', provider, model),
 });

@@ -25,7 +25,7 @@ import type { WsHub } from '../ws/hub.js';
 import { rowToTaskRecord, saveTaskDirect, getCurrentTaskSeq, type RawTaskRow } from '../routes/tasks.js';
 import { queryAccountDownloads } from '../routes/downloads.js';
 import type { CallScheduler } from '../calls/scheduler.js';
-import { getGeminiApiKey, resolveTextModels } from './aiConfig.js';
+import { getGeminiApiKey, resolveLocalGemmaModel, resolveTextModels } from './aiConfig.js';
 import { callGeminiFallback, runGeminiAgentLoop } from './gemini.js';
 import { tryInstantFastPath } from './fastPath.js';
 import { resolvePendingConfirmation } from './pcTools.js';
@@ -609,6 +609,7 @@ export class AssistantEngine {
       'test_call',
     ]);
     const apiKey = getGeminiApiKey(this.config);
+    const localGemma = await resolveLocalGemmaModel();
 
     if (!specializedInAppFlows.has(intent.type)) {
       // Zero-LLM Ultra-Fast Path (~20-80ms!) for unambiguous instant commands
@@ -626,7 +627,7 @@ export class AssistantEngine {
       }
     }
 
-    if (apiKey && !specializedInAppFlows.has(intent.type)) {
+    if ((localGemma || apiKey) && !specializedInAppFlows.has(intent.type)) {
       try {
         const recentHistory = this.getHistory(accountId)
           .slice(0, -1)
