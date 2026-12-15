@@ -19,3 +19,5 @@ services:
         value: Asia/Riyadh
       - key: GEMINI_API_KEY
         sync: false
+      - key: SADU_DASHBOARD_URL
+        sync: false

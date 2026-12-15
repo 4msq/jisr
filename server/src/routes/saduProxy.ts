@@ -10,7 +10,32 @@ const UPSTREAM_ORIGIN = 'https://sadugame.netlify.app';
 const PROXY_PREFIX = '/sadu-proxy';
 const COOKIE_NAME = 'jisr_sadu_proxy';
 const SESSION_FILE = path.join(DATA_DIR, 'sadu-session.json');
+const CONFIG_FILE = path.join(DATA_DIR, 'sadu-config.json');
 const SECRET_FILE = path.join(DATA_DIR, 'sadu-proxy-secret.txt');
+
+function resolveSaduStartPath(): string {
+  const fromEnv = (process.env.SADU_DASHBOARD_URL || '').trim();
+  let raw = fromEnv;
+  if (!raw) {
+    try {
+      if (fs.existsSync(CONFIG_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { dashboardUrl?: string };
+        if (typeof parsed.dashboardUrl === 'string' && parsed.dashboardUrl.trim()) {
+          raw = parsed.dashboardUrl.trim();
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!raw) return '/reports';
+  try {
+    const u = new URL(raw, UPSTREAM_ORIGIN);
+    return `${u.pathname || '/reports'}${u.search || ''}`;
+  } catch {
+    return raw.startsWith('/') ? raw : '/reports';
+  }
+}
 
 function getOrCreateProxySecret(): string {
   try {
@@ -186,9 +211,10 @@ export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
     ];
     reply.header('Set-Cookie', cookieParts.join('; '));
     const saved = loadSavedSaduStorage();
+    const startPath = resolveSaduStartPath();
     return {
       ok: true,
-      url: `${PROXY_PREFIX}/reports`,
+      url: `${PROXY_PREFIX}${startPath}`,
       hasSavedSession: Object.keys(saved).length > 0,
     };
   });
