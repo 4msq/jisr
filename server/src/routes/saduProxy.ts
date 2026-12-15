@@ -6,36 +6,11 @@ import type { Db } from '../db.js';
 import { DATA_DIR } from '../config.js';
 import { makeAuthPreHandler } from '../auth.js';
 
-const UPSTREAM_ORIGIN = 'https://sadugame.netlify.app';
 const PROXY_PREFIX = '/sadu-proxy';
 const COOKIE_NAME = 'jisr_sadu_proxy';
 const SESSION_FILE = path.join(DATA_DIR, 'sadu-session.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'sadu-config.json');
 const SECRET_FILE = path.join(DATA_DIR, 'sadu-proxy-secret.txt');
-
-function resolveSaduStartPath(): string {
-  const fromEnv = (process.env.SADU_DASHBOARD_URL || '').trim();
-  let raw = fromEnv;
-  if (!raw) {
-    try {
-      if (fs.existsSync(CONFIG_FILE)) {
-        const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { dashboardUrl?: string };
-        if (typeof parsed.dashboardUrl === 'string' && parsed.dashboardUrl.trim()) {
-          raw = parsed.dashboardUrl.trim();
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-  if (!raw) return '/reports';
-  try {
-    const u = new URL(raw, UPSTREAM_ORIGIN);
-    return `${u.pathname || '/reports'}${u.search || ''}`;
-  } catch {
-    return raw.startsWith('/') ? raw : '/reports';
-  }
-}
 
 function getOrCreateProxySecret(): string {
   try {
@@ -75,6 +50,54 @@ function verifyProxyCookie(cookieHeader: string | undefined, secret: string): bo
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
 }
 
+function loadSavedDashboardUrl(): string | null {
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { dashboardUrl?: string };
+      if (typeof parsed.dashboardUrl === 'string' && /^https?:\/\/.+/.test(parsed.dashboardUrl.trim())) {
+        return parsed.dashboardUrl.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const fromEnv = (process.env.SADU_DASHBOARD_URL || '').trim();
+  return /^https?:\/\/.+/.test(fromEnv) ? fromEnv : null;
+}
+
+function saveDashboardUrl(url: string | null): void {
+  try {
+    if (!url) {
+      if (fs.existsSync(CONFIG_FILE)) fs.unlinkSync(CONFIG_FILE);
+      return;
+    }
+    fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
+    fs.writeFileSync(
+      CONFIG_FILE,
+      JSON.stringify({ dashboardUrl: url.trim(), updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function parseSavedTarget(): { origin: string; startPath: string; fullUrl: string } | null {
+  const raw = loadSavedDashboardUrl();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    return {
+      origin: u.origin,
+      startPath: `${u.pathname || '/'}${u.search || ''}`,
+      fullUrl: u.toString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function loadSavedSaduStorage(): Record<string, string> {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -104,11 +127,12 @@ function saveSaduStorage(entries: Record<string, string>): void {
   }
 }
 
-function buildInjectedBridgeScript(savedEntries: Record<string, string>): string {
+function buildInjectedBridgeScript(upstreamOrigin: string, savedEntries: Record<string, string>): string {
   const serialized = JSON.stringify(savedEntries).replace(/</g, '\\u003c');
   return `<script>
 (function(){
   var PREFIX = ${JSON.stringify(PROXY_PREFIX)};
+  var UPSTREAM = ${JSON.stringify(upstreamOrigin)};
   var SAVED = ${serialized};
   try {
     var keys = Object.keys(SAVED || {});
@@ -129,7 +153,7 @@ function buildInjectedBridgeScript(savedEntries: Record<string, string>): string
         for (var i = 0; i < localStorage.length; i++) {
           var k = localStorage.key(i);
           if (!k) continue;
-          if (/sadu|token|auth|owner|sb-|supabase/i.test(k)) {
+          if (/sadu|token|auth|owner|sb-|supabase|session|pair/i.test(k)) {
             var v = localStorage.getItem(k);
             if (typeof v === 'string') dump[k] = v;
           }
@@ -149,14 +173,14 @@ function buildInjectedBridgeScript(savedEntries: Record<string, string>): string
     var origRemoveItem = Storage.prototype.removeItem;
     Storage.prototype.setItem = function(k, v) {
       var r = origSetItem.apply(this, arguments);
-      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase/i.test(String(k))) {
+      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase|session|pair/i.test(String(k))) {
         scheduleSync();
       }
       return r;
     };
     Storage.prototype.removeItem = function(k) {
       var r = origRemoveItem.apply(this, arguments);
-      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase/i.test(String(k))) {
+      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase|session|pair/i.test(String(k))) {
         scheduleSync();
       }
       return r;
@@ -170,8 +194,8 @@ function buildInjectedBridgeScript(savedEntries: Record<string, string>): string
     if (u.startsWith('/api/') || u.startsWith('/.netlify/') || u.startsWith('/admin/')) {
       return PREFIX + u;
     }
-    if (u.startsWith(${JSON.stringify(UPSTREAM_ORIGIN + '/')})) {
-      return PREFIX + u.slice(${UPSTREAM_ORIGIN.length});
+    if (u.startsWith(UPSTREAM + '/')) {
+      return PREFIX + u.slice(UPSTREAM.length);
     }
     return u;
   }
@@ -195,8 +219,7 @@ export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
   const requireAuth = makeAuthPreHandler(db, false);
   const proxySecret = getOrCreateProxySecret();
 
-  // Mint HttpOnly cookie for authenticated Jisr Mobile / Desktop device so the embedded Sadu dashboard loads seamlessly
-  app.post('/api/sadu/cookie', { preHandler: requireAuth }, async (req, reply) => {
+  const attachProxyCookie = (req: { protocol: string; headers: Record<string, unknown> }, reply: { header: (k: string, v: string) => unknown }) => {
     const val = mintProxyCookieValue(proxySecret);
     const isHttps =
       req.protocol === 'https' ||
@@ -206,17 +229,51 @@ export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
       `Path=${PROXY_PREFIX}`,
       'HttpOnly',
       'SameSite=Lax',
-      'Max-Age=2592000',
+      'Max-Age=31536000',
       ...(isHttps ? ['Secure'] : []),
     ];
     reply.header('Set-Cookie', cookieParts.join('; '));
+  };
+
+  app.post('/api/sadu/cookie', { preHandler: requireAuth }, async (req, reply) => {
+    attachProxyCookie(req, reply);
+    const target = parseSavedTarget();
     const saved = loadSavedSaduStorage();
-    const startPath = resolveSaduStartPath();
     return {
       ok: true,
-      url: `${PROXY_PREFIX}${startPath}`,
+      configured: Boolean(target),
+      dashboardUrl: target?.fullUrl ?? null,
+      url: target ? `${PROXY_PREFIX}${target.startPath}` : null,
       hasSavedSession: Object.keys(saved).length > 0,
     };
+  });
+
+  app.post('/api/sadu/config', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as { url?: string };
+    const raw = typeof body.url === 'string' ? body.url.trim() : '';
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('invalid protocol');
+      }
+    } catch {
+      return reply.code(400).send({ error: 'أدخل رابطًا صحيحًا يبدأ بـ https://' });
+    }
+
+    saveDashboardUrl(parsed.toString());
+    attachProxyCookie(req, reply);
+    return {
+      ok: true,
+      configured: true,
+      dashboardUrl: parsed.toString(),
+      url: `${PROXY_PREFIX}${parsed.pathname || '/'}${parsed.search || ''}`,
+    };
+  });
+
+  app.delete('/api/sadu/config', { preHandler: requireAuth }, async () => {
+    saveDashboardUrl(null);
+    return { ok: true, configured: false };
   });
 
   app.post(`${PROXY_PREFIX}/__jisr_session`, async (req, reply) => {
@@ -243,9 +300,16 @@ export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
       );
     }
 
-    const rawUrl = req.raw.url || `${PROXY_PREFIX}/reports`;
-    const subPath = rawUrl.startsWith(PROXY_PREFIX) ? rawUrl.slice(PROXY_PREFIX.length) || '/reports' : '/reports';
-    const upstreamUrl = `${UPSTREAM_ORIGIN}${subPath.startsWith('/') ? subPath : `/${subPath}`}`;
+    const target = parseSavedTarget();
+    if (!target) {
+      return reply.code(404).type('text/html; charset=utf-8').send(
+        '<!doctype html><html lang="ar" dir="rtl"><body style="background:#0b1220;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><p>لم يتم إضافة رابط الداشبورد بعد.</p></body></html>'
+      );
+    }
+
+    const rawUrl = req.raw.url || `${PROXY_PREFIX}${target.startPath}`;
+    const subPath = rawUrl.startsWith(PROXY_PREFIX) ? rawUrl.slice(PROXY_PREFIX.length) || target.startPath : target.startPath;
+    const upstreamUrl = `${target.origin}${subPath.startsWith('/') ? subPath : `/${subPath}`}`;
 
     const forwardHeaders: Record<string, string> = {
       'user-agent': String(req.headers['user-agent'] || 'Jisr-Sadu-Bridge/1.0'),
@@ -287,8 +351,8 @@ export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
       if (contentType.includes('text/html')) {
         let html = await upRes.text();
         html = html
-          .replace(/(href|src)=["']\/(admin|favicon|apple-touch-icon)/gi, `$1="${PROXY_PREFIX}/$2`)
-          .replace('</head>', `${buildInjectedBridgeScript(loadSavedSaduStorage())}\n</head>`);
+          .replace(/(href|src)=["']\/(admin|assets|favicon|apple-touch-icon)/gi, `$1="${PROXY_PREFIX}/$2`)
+          .replace('</head>', `${buildInjectedBridgeScript(target.origin, loadSavedSaduStorage())}\n</head>`);
         return reply.send(html);
       }
 
