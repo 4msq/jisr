@@ -43,7 +43,11 @@ export interface ServerConfig {
 
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const port = Number(process.env.PORT || 3456);
-  const publicUrl = (process.env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+  const publicUrl = (
+    process.env.PUBLIC_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    `http://localhost:${port}`
+  ).replace(/\/+$/, '');
   const lanUrl = (process.env.LAN_URL || '').replace(/\/+$/, '');
   const tailscaleUrl = (process.env.TAILSCALE_URL || '').replace(/\/+$/, '');
   const lanHttpsPort = Number(process.env.LAN_HTTPS_PORT || 0);

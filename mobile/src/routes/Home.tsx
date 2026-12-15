@@ -16,6 +16,7 @@ import {
   CheckSquare,
   ArrowUpLeft,
   Clock,
+  LayoutDashboard,
 } from 'lucide-react';
 import {
   expandTasksInRange,
@@ -160,6 +161,40 @@ export const HomePage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Sadu Game Admin Dashboard Quick Access */}
+      <button
+        type="button"
+        className="card"
+        style={{
+          order: -1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '13px 16px',
+          width: '100%',
+          cursor: 'pointer',
+          textAlign: 'start',
+          borderColor: 'rgba(56, 189, 248, 0.35)',
+          background: 'linear-gradient(135deg, rgba(14,165,233,0.14), rgba(99,102,241,0.12))',
+        }}
+        onClick={() => {
+          hapticTap();
+          navigate('/sadu');
+        }}
+      >
+        <div className="row" style={{ gap: 12, alignItems: 'center' }}>
+          <span className="bento-icon-badge cyan">
+            <LayoutDashboard size={20} />
+          </span>
+          <div className="col" style={{ gap: 2 }}>
+            <span className="bento-title">لوحة سدو (Sadu Dashboard)</span>
+            <span className="bento-sub">تحكم كامل بالتقارير والإحصائيات والإدارة بدون تسجيل دخول متكرر</span>
+          </div>
+        </div>
+        <ArrowUpLeft size={18} style={{ opacity: 0.75, flexShrink: 0 }} />
+      </button>
 
       {/* Hero PC Continuity Liquid Glass Card */}
       <section className={`hero-card ${heroTone} col`} style={{ gap: 16, order: sectionPos('pc') }}>

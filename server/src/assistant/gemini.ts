@@ -9,7 +9,7 @@ import {
   resolveTextModels,
   resolveTextModelsForIntent,
 } from './aiConfig.js';
-import { generateWithOllama } from './ollama.js';
+import { generateWithOllama, selectRelevantToolsForLocalGemma } from './ollama.js';
 import {
   PC_TOOL_DECLARATIONS,
   executePcTool,
@@ -242,7 +242,7 @@ export async function runGeminiAgentLoop(params: {
   if (!localGemma && models.length === 0) return null;
 
   const contents: GeminiContent[] = [];
-  for (const h of history.slice(-12)) {
+  for (const h of history.slice(-20)) {
     const trimmed = h.text.trim();
     if (!trimmed) continue;
     const role: 'user' | 'model' = h.role === 'user' ? 'user' : 'model';
@@ -285,13 +285,14 @@ export async function runGeminiAgentLoop(params: {
     let model: string;
     if (localGemma) {
       try {
+        const focusedTools = selectRelevantToolsForLocalGemma(userText, PC_TOOL_DECLARATIONS, 18);
         const localRes = await generateWithOllama({
           baseUrl: localGemma.baseUrl,
           model: localGemma.model,
           systemText: systemInstruction.parts[0]?.text || '',
           contents,
-          tools: PC_TOOL_DECLARATIONS,
-          temperature: 0.3,
+          tools: focusedTools,
+          temperature: 0.25,
         });
         data = localRes.data;
         model = localRes.model;
@@ -653,6 +654,24 @@ export async function callGeminiFallback(
   nowIso: string,
   tz: string
 ): Promise<GeminiToolCall | null> {
+  const localGemma = await resolveLocalGemmaModel();
+  if (localGemma) {
+    try {
+      const { data } = await generateWithOllama({
+        baseUrl: localGemma.baseUrl,
+        model: localGemma.model,
+        systemText: `أنت مساعد تطبيق جسر. التاريخ والوقت الحالي للمستخدم: ${nowIso} (المنطقة الزمنية: ${tz}). حوّل طلب المستخدم إلى استدعاء دالة مناسبة فقط.`,
+        contents: [{ role: 'user', parts: [{ text }] }],
+        tools: PC_TOOL_DECLARATIONS,
+        temperature: 0.2,
+      });
+      const fc = data.candidates?.[0]?.content?.parts?.find((p) => p.functionCall)?.functionCall;
+      if (!fc) return null;
+      return { name: fc.name, args: fc.args || {} };
+    } catch {
+      return null;
+    }
+  }
   const apiKey = getGeminiApiKey(config);
   if (!apiKey) return null;
   try {

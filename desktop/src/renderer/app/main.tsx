@@ -241,6 +241,8 @@ const App: React.FC = () => {
   const [localAiInfo, setLocalAiInfo] = useState<LocalAiStatusInfo | null>(null);
   const [localAiModel, setLocalAiModel] = useState<'gemma4:e2b' | 'gemma4:e4b'>('gemma4:e2b');
   const [localAiBusy, setLocalAiBusy] = useState(false);
+  const [cloudUrlInput, setCloudUrlInput] = useState('');
+  const [cloudUrlNotice, setCloudUrlNotice] = useState<string | null>(null);
 
   const applyDocTheme = (th?: DesktopTheme) => {
     const root = document.documentElement;
@@ -1100,6 +1102,65 @@ const App: React.FC = () => {
               <div className="sub">
                 اختصار الإيقاف الفوري لأي جلسة تحكم نشطة: <strong className="ltr">Ctrl + Alt + Shift + X</strong>
               </div>
+            </section>
+
+            <section className="card col">
+              <h2 style={{ margin: 0 }}>الخادم السحابي الدائم 24/7 (Render)</h2>
+              <div className="sub">
+                الخادم الحالي: <strong className="ltr">{state.serverUrl}</strong>
+                <br />
+                أدخل رابط خادمك على Render (مثل <span className="ltr">https://jisr-cloud.onrender.com</span>) ليبقى جسر الجوال ولوحة سدو شغالين 24/7 حتى والكمبيوتر مطفأ.
+              </div>
+              <form
+                className="row"
+                style={{ gap: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = cloudUrlInput.trim().replace(/\/+$/, '');
+                  if (!/^https?:\/\/.+/.test(clean)) {
+                    setCloudUrlNotice('أدخل رابطًا صحيحًا يبدأ بـ https://');
+                    return;
+                  }
+                  setCloudUrlNotice('جارٍ الربط بالخادم…');
+                  void window.jisrDesktop
+                    .setServerUrl(clean)
+                    .then((next) => {
+                      setState(next);
+                      setCloudUrlInput('');
+                      setCloudUrlNotice(`تم الربط بـ ${clean} بنجاح — أعد فتح جسر لتثبيت الاتصال.`);
+                    })
+                    .catch(() => setCloudUrlNotice('تعذّر حفظ رابط الخادم'));
+                }}
+              >
+                <input
+                  type="url"
+                  dir="ltr"
+                  className="input ltr"
+                  placeholder="https://jisr-cloud.onrender.com"
+                  value={cloudUrlInput}
+                  onChange={(e) => setCloudUrlInput(e.target.value)}
+                />
+                <button type="submit" className="btn primary" disabled={!cloudUrlInput.trim()}>
+                  حفظ وربط
+                </button>
+                {!/127\.0\.0\.1|localhost/.test(state.serverUrl) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() =>
+                      void window.jisrDesktop
+                        .setServerUrl('http://127.0.0.1:3456')
+                        .then((next) => {
+                          setState(next);
+                          setCloudUrlNotice('تم الرجوع للخادم المحلي (127.0.0.1:3456).');
+                        })
+                    }
+                  >
+                    رجوع للمحلي
+                  </button>
+                )}
+              </form>
+              {cloudUrlNotice && <div className="sub">{cloudUrlNotice}</div>}
             </section>
 
             <section className="card col">

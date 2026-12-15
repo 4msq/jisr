@@ -249,6 +249,13 @@ export const DesktopLiveVoice: React.FC<{
   const lastCallActivityMsRef = useRef<number>(Date.now());
   const pendingEndCallRef = useRef(false);
   const endCallFallbackTimerRef = useRef<number | null>(null);
+  const localVoiceModeRef = useRef(false);
+  const localBusyRef = useRef(false);
+  const localCfgRef = useRef<{ serverBase: string; token: string } | null>(null);
+  const localVadChunksRef = useRef<Int16Array[]>([]);
+  const localVadSpeakingRef = useRef(false);
+  const localVadSpeechStartRef = useRef(0);
+  const localVadLastVoiceRef = useRef(0);
   const mutedRef = useRef(false);
   const readyRef = useRef(false);
   const phaseRef = useRef<CallPhase>('idle');
@@ -409,6 +416,23 @@ export const DesktopLiveVoice: React.FC<{
       timerRef.current = null;
     }
     flushPlayback();
+    localVoiceModeRef.current = false;
+    localBusyRef.current = false;
+    localVadChunksRef.current = [];
+    localVadSpeakingRef.current = false;
+    if (localAudioElRef.current) {
+      try {
+        localAudioElRef.current.pause();
+      } catch {
+        // ignore
+      }
+      localAudioElRef.current = null;
+    }
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // ignore
+    }
     if (wsRef.current) {
       try {
         wsRef.current.close();
@@ -439,6 +463,169 @@ export const DesktopLiveVoice: React.FC<{
     setAmp(0);
   };
 
+  const localAudioElRef = useRef<HTMLAudioElement | null>(null);
+
+  const speakArabicLocal = async (text: string): Promise<void> => {
+    const clean = text.replace(/[*_`#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 750);
+    if (!clean) return;
+    // 1. Studio Neural Arabic Voice (ar-SA-HamedNeural etc.) via /api/ai/tts
+    const cfg = localCfgRef.current;
+    if (cfg) {
+      try {
+        const res = await fetch(`${cfg.serverBase}/api/ai/tts`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.token}`,
+          },
+          body: JSON.stringify({ text: clean, voice }),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const objUrl = URL.createObjectURL(blob);
+          await new Promise<void>((resolve) => {
+            const audio = new Audio(objUrl);
+            localAudioElRef.current = audio;
+            const cleanup = () => {
+              if (localAudioElRef.current === audio) localAudioElRef.current = null;
+              URL.revokeObjectURL(objUrl);
+              resolve();
+            };
+            audio.onended = cleanup;
+            audio.onerror = cleanup;
+            void audio.play().catch(cleanup);
+          });
+          return;
+        }
+      } catch {
+        // fallback to system speechSynthesis
+      }
+    }
+    // 2. Offline fallback: Windows speechSynthesis
+    await new Promise<void>((resolve) => {
+      try {
+        if (!('speechSynthesis' in window)) {
+          resolve();
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'ar-SA';
+        utter.rate = 1.04;
+        const voices = window.speechSynthesis.getVoices();
+        const arVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
+        if (arVoice) utter.voice = arVoice;
+        utter.onend = () => resolve();
+        utter.onerror = () => resolve();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        resolve();
+      }
+    });
+  };
+
+  const sendLocalGemmaTurn = async (spoken: string) => {
+    const trimmed = spoken.trim();
+    if (!trimmed || localBusyRef.current || !localVoiceModeRef.current) return;
+    if (
+      /(?:(?:اقفل|أقفل|قفل|سكر|سكّر|انهي|أنهِ|إنهاء|وقف|أوقف|اغلق|أغلق)\s*(?:ال)?(?:مكالمة|مكالمه|المحادثة|المحادثه|الصوت|الجلسة|الجلسه)|مع السلامة|خلاص يكفي|اسكت|اصمت)/i.test(
+        trimmed
+      )
+    ) {
+      playCloseChime();
+      stopCall();
+      return;
+    }
+    localBusyRef.current = true;
+    localVadChunksRef.current = [];
+    localVadSpeakingRef.current = false;
+    appendCaption('user', trimmed, true);
+    setPhase('tool');
+    setActiveTool('جسر المحلي (Gemma 4)');
+    try {
+      const res = await window.jisrDesktop.sendAssistantMessage(trimmed);
+      const replyText = res?.reply?.text?.trim() || 'تم التنفيذ.';
+      setActiveTool(null);
+      if (!localVoiceModeRef.current) return;
+      appendCaption('assistant', replyText, true);
+      setPhase('speaking');
+      await speakArabicLocal(replyText);
+    } catch (err) {
+      setActiveTool(null);
+      setNotice(err instanceof Error ? err.message : 'تعذّر معالجة الطلب محليًا');
+    } finally {
+      localBusyRef.current = false;
+      if (localVoiceModeRef.current) {
+        setPhase(mutedRef.current ? 'muted' : 'listening');
+        touchCallActivity();
+      }
+    }
+  };
+
+  const transcribeLocalUtterance = async (chunks: Int16Array[]) => {
+    const cfg = localCfgRef.current;
+    if (!cfg || !localVoiceModeRef.current || localBusyRef.current || chunks.length === 0) return;
+    localBusyRef.current = true;
+    setPhase('tool');
+    setActiveTool('جسر يستمع ويفهم (Gemma 4)…');
+    try {
+      const wavBytes = encodeWav16k(chunks);
+      const res = await fetch(`${cfg.serverBase}/api/ai/transcribe`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.token}`,
+        },
+        body: JSON.stringify({
+          audioBase64: bytesToBase64(wavBytes),
+          mimeType: 'audio/wav',
+        }),
+      });
+      if (!res.ok) {
+        localBusyRef.current = false;
+        setActiveTool(null);
+        if (localVoiceModeRef.current) setPhase(mutedRef.current ? 'muted' : 'listening');
+        return;
+      }
+      const data = (await res.json()) as { transcript?: string };
+      const text = (data.transcript || '').trim();
+      localBusyRef.current = false;
+      setActiveTool(null);
+      if (text && localVoiceModeRef.current) {
+        await sendLocalGemmaTurn(text);
+      } else if (localVoiceModeRef.current) {
+        setPhase(mutedRef.current ? 'muted' : 'listening');
+      }
+    } catch {
+      localBusyRef.current = false;
+      setActiveTool(null);
+      if (localVoiceModeRef.current) setPhase(mutedRef.current ? 'muted' : 'listening');
+    }
+  };
+
+  const startLocalGemmaVoice = () => {
+    if (!localVoiceModeRef.current || mutedRef.current || localBusyRef.current) return;
+    localVadChunksRef.current = [];
+    localVadSpeakingRef.current = false;
+    if (pendingWakePromptRef.current) {
+      const initial = pendingWakePromptRef.current;
+      pendingWakePromptRef.current = null;
+      if (!initial.startsWith('[')) {
+        void sendLocalGemmaTurn(initial);
+      } else {
+        // Greet user immediately after "يا جسر" wake call!
+        appendCaption('assistant', 'أهلاً، آمرني؟', true);
+        setPhase('speaking');
+        void speakArabicLocal('أهلاً، آمرني؟').then(() => {
+          if (localVoiceModeRef.current) {
+            setPhase(mutedRef.current ? 'muted' : 'listening');
+            touchCallActivity();
+          }
+        });
+      }
+    }
+  };
+
   const startCall = async (initialCommand?: string, wokeByName = false) => {
     stopCall();
     if (wokeByName) playWakeChime();
@@ -458,6 +645,7 @@ export const DesktopLiveVoice: React.FC<{
 
     try {
       const cfg = await window.jisrDesktop.getLiveVoiceConfig();
+      localCfgRef.current = { serverBase: cfg.serverBase, token: cfg.token };
       const ctx = new AudioContext();
       audioCtxRef.current = ctx;
       nextPlayTimeRef.current = ctx.currentTime;
@@ -484,6 +672,36 @@ export const DesktopLiveVoice: React.FC<{
           if (sock && sock.readyState === WebSocket.OPEN) {
             const pcm16 = downsampleTo16k(input, ctx.sampleRate);
             sock.send(JSON.stringify({ type: 'audio', data: int16ToBase64(pcm16) }));
+          } else if (localVoiceModeRef.current && !localBusyRef.current && phaseRef.current === 'listening') {
+            const pcm16 = downsampleTo16k(input, ctx.sampleRate);
+            const nowMs = Date.now();
+            if (rms > 0.045) {
+              if (!localVadSpeakingRef.current) {
+                localVadSpeakingRef.current = true;
+                localVadSpeechStartRef.current = nowMs;
+                localVadChunksRef.current = [];
+              }
+              localVadLastVoiceRef.current = nowMs;
+              localVadChunksRef.current.push(pcm16);
+              if (nowMs - localVadSpeechStartRef.current > 8500) {
+                const captured = localVadChunksRef.current;
+                localVadChunksRef.current = [];
+                localVadSpeakingRef.current = false;
+                void transcribeLocalUtterance(captured);
+              }
+            } else if (localVadSpeakingRef.current) {
+              localVadChunksRef.current.push(pcm16);
+              const silenceMs = nowMs - localVadLastVoiceRef.current;
+              const speechMs = localVadLastVoiceRef.current - localVadSpeechStartRef.current;
+              if (silenceMs >= 750) {
+                const captured = localVadChunksRef.current;
+                localVadChunksRef.current = [];
+                localVadSpeakingRef.current = false;
+                if (speechMs >= 260) {
+                  void transcribeLocalUtterance(captured);
+                }
+              }
+            }
           }
         };
         src.connect(proc);
@@ -573,12 +791,27 @@ export const DesktopLiveVoice: React.FC<{
         } else if (msg.type === 'confirm' && typeof msg.token === 'string' && typeof msg.summary === 'string') {
           setConfirmItem({ token: msg.token, summary: msg.summary, toolName: String(msg.toolName || '') });
           setPhase('tool');
+        } else if (msg.type === 'local_voice') {
+          // Seamless 100% Local Gemma 4 Voice Mode (VAD -> Gemma 4 Audio -> Gemma 4 Tools -> Studio Neural Arabic Voice)
+          localVoiceModeRef.current = true;
+          readyRef.current = true;
+          phaseRef.current = 'listening';
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          wsRef.current = null;
+          setNotice(null);
+          setPhase('listening');
+          startLocalGemmaVoice();
         } else if (msg.type === 'unavailable' || msg.type === 'error') {
           setNotice(String(msg.reason || msg.error || 'تعذّر بدء الاتصال الصوتي'));
         }
       };
 
       ws.onclose = () => {
+        if (localVoiceModeRef.current) return;
         readyRef.current = false;
         clearStandbyWatchdog();
         setPhase('idle');
@@ -1194,7 +1427,13 @@ export const DesktopLiveVoice: React.FC<{
             onSubmit={(e) => {
               e.preventDefault();
               const txt = typedInput.trim();
-              if (!txt || wsRef.current?.readyState !== WebSocket.OPEN) return;
+              if (!txt) return;
+              if (localVoiceModeRef.current) {
+                setTypedInput('');
+                void sendLocalGemmaTurn(txt);
+                return;
+              }
+              if (wsRef.current?.readyState !== WebSocket.OPEN) return;
               flushPlayback();
               appendCaption('user', txt, true);
               wsRef.current.send(JSON.stringify({ type: 'text', text: txt }));

@@ -10,6 +10,7 @@ import { PairPage } from './routes/Pair';
 import { SettingsPage } from './routes/Settings';
 import { PhoneSetupPage } from './routes/PhoneSetup';
 import { CallLogPage } from './routes/CallLog';
+import { SaduDashboardPage } from './routes/SaduDashboard';
 import { resolveApiUrl } from './lib/api';
 
 const APP_VERSION_KEY = 'jisr_seen_app_version_v2';
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/phone-setup" element={<PhoneSetupPage />} />
           <Route path="/calls" element={<CallLogPage />} />
+          <Route path="/sadu" element={<SaduDashboardPage />} />
         </Routes>
       </AppShell>
     </BrowserRouter>

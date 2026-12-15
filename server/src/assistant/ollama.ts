@@ -88,9 +88,16 @@ export async function getOllamaStatus(
   }
 }
 
-function normalizeSchemaNode(node: unknown): unknown {
+function compactDescription(desc: unknown, maxLen: number): string | undefined {
+  if (typeof desc !== 'string') return undefined;
+  const clean = desc.replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > maxLen ? clean.slice(0, maxLen - 1) + '…' : clean;
+}
+
+function normalizeSchemaNode(node: unknown, depth = 0): unknown {
   if (Array.isArray(node)) {
-    return node.map((item) => normalizeSchemaNode(item));
+    return node.map((item) => normalizeSchemaNode(item, depth + 1));
   }
   if (!node || typeof node !== 'object') {
     return node;
@@ -100,11 +107,80 @@ function normalizeSchemaNode(node: unknown): unknown {
   for (const [k, v] of Object.entries(obj)) {
     if (k === 'type' && typeof v === 'string') {
       out[k] = v.toLowerCase();
+    } else if (k === 'description' && typeof v === 'string') {
+      const shortDesc = compactDescription(v, depth <= 1 ? 80 : 55);
+      if (shortDesc) out[k] = shortDesc;
     } else {
-      out[k] = normalizeSchemaNode(v);
+      out[k] = normalizeSchemaNode(v, depth + 1);
     }
   }
   return out;
+}
+
+const CORE_LOCAL_TOOLS = new Set([
+  'get_current_time',
+  'get_weather',
+  'remember_fact',
+  'list_memories',
+  'create_task',
+  'get_agenda',
+  'open_app',
+  'open_url',
+  'web_search',
+  'sys_info',
+]);
+
+const TOOL_DOMAIN_RULES: Array<{ re: RegExp; tools: string[] }> = [
+  {
+    re: /تذكر|ذاكر|احفظ\s+معلوم|وش\s+تعرف\s+عني|اسمي|أحب|احب|مفضل|معلوماتي|انس|احذف\s+ذاكر|remember|memory/i,
+    tools: ['remember_fact', 'list_memories', 'forget_memory', 'list_learned_knowledge'],
+  },
+  {
+    re: /شاش|صور|لقط|وش\s+قدامي|وش\s+مفتوح|أشر|اشر|وين\s+زر|مربع|لوح|نافذ|نوافذ|screen|window|highlight|hud|overlay/i,
+    tools: ['look_at_screen', 'ui_inspect', 'window_list', 'window_focus', 'open_desktop_screen', 'highlight_screen_region', 'show_dynamic_island', 'control_jisr_ui'],
+  },
+  {
+    re: /صوت|سطوع|موسيقى|اغني|أغني|يوتيوب|شغل|اقفل|قفل|سكون|نوم|طفي|بطاري|حرارة|معالج|رام|عمليات|برنامج|تطبيق|اضغط|انقر|اكتب|اختصار|volume|brightness|media|lock|click|type|shell|cmd|powershell/i,
+    tools: ['volume_set', 'brightness_set', 'media_control', 'lock_pc', 'sleep_pc', 'mouse_click', 'type_text', 'hotkey', 'process_list', 'process_kill', 'run_shell', 'get_pc_context'],
+  },
+  {
+    re: /ملف|مجلد|تنزيل|تحميل|ارسل|أرسل|جوال|ابحث\s+في|اقرأ|اكتب\s+ملف|pdf|file|folder|download|send/i,
+    tools: ['list_dir', 'read_text_file', 'write_text_file', 'search_file_content', 'grep_files', 'send_file_to_phone', 'request_file_from_phone', 'organize_downloads'],
+  },
+  {
+    re: /حافظ|نسخ|لصق|اكمل|أكمل|رابط|clipboard|handoff/i,
+    tools: ['clipboard_get', 'clipboard_set', 'handoff_to_phone'],
+  },
+  {
+    re: /مهم|موعد|تذكير|اتصل|مكالم|موجز|يومي|ايميل|إيميل|بريد|تقويم|وضع\s+|مشهد|خلفية|task|remind|call|briefing|mail|scene|mission/i,
+    tools: ['create_task', 'get_agenda', 'get_daily_briefing', 'schedule_call_reminder', 'list_scenes', 'run_scene', 'start_background_mission', 'fetch_inbox_summary', 'find_free_slots'],
+  },
+  {
+    re: /ابحث|بحث|انترنت|إنترنت|موقع|صفحة|اخبار|أخبار|سعر|طقس|search|web|weather/i,
+    tools: ['web_search', 'fetch_web_page', 'web_agent_research', 'get_weather'],
+  },
+];
+
+export function selectRelevantToolsForLocalGemma(
+  userText: string,
+  declarations: OllamaToolDeclaration[],
+  maxTools = 18
+): OllamaToolDeclaration[] {
+  if (declarations.length <= maxTools) return declarations;
+  const wanted = new Set<string>(CORE_LOCAL_TOOLS);
+  for (const rule of TOOL_DOMAIN_RULES) {
+    if (rule.re.test(userText)) {
+      for (const t of rule.tools) wanted.add(t);
+    }
+  }
+  const byName = new Map(declarations.map((d) => [d.name, d]));
+  const picked: OllamaToolDeclaration[] = [];
+  for (const name of wanted) {
+    const decl = byName.get(name);
+    if (decl) picked.push(decl);
+    if (picked.length >= maxTools) break;
+  }
+  return picked;
 }
 
 export function convertGeminiToolsToOllama(declarations: OllamaToolDeclaration[]) {
@@ -112,9 +188,9 @@ export function convertGeminiToolsToOllama(declarations: OllamaToolDeclaration[]
     type: 'function',
     function: {
       name: d.name,
-      description: d.description || '',
+      description: compactDescription(d.description || '', 110) || '',
       parameters: d.parameters
-        ? (normalizeSchemaNode(d.parameters) as Record<string, unknown>)
+        ? (normalizeSchemaNode(d.parameters, 0) as Record<string, unknown>)
         : { type: 'object', properties: {} },
     },
   }));
@@ -240,10 +316,10 @@ export async function generateWithOllama(params: {
     messages,
     stream: false,
     think: false,
-    keep_alive: '15m',
+    keep_alive: '20m',
     options: {
       temperature,
-      num_ctx: 8192,
+      num_ctx: 16384,
     },
   };
   if (tools && tools.length > 0) {
@@ -312,4 +388,74 @@ export async function generateWithOllama(params: {
     },
     model: `ollama/${model}`,
   };
+}
+
+export async function analyzeAudioWithOllama(params: {
+  baseUrl: string;
+  model: string;
+  audioBase64: string;
+  mimeType?: string;
+  prompt: string;
+  timeoutMs?: number;
+}): Promise<string> {
+  const {
+    baseUrl,
+    model,
+    audioBase64,
+    mimeType = 'audio/wav',
+    prompt,
+    timeoutMs = 15_000,
+  } = params;
+
+  const format = mimeType.includes('mp3') || mimeType.includes('mpeg')
+    ? 'mp3'
+    : mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('webm')
+        ? 'webm'
+        : 'wav';
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, '')}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: ac.signal,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        think: false,
+        temperature: 0,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              {
+                type: 'input_audio',
+                input_audio: {
+                  data: audioBase64,
+                  format,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Ollama audio HTTP ${res.status} (${model}): ${errText.slice(0, 180)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return (json.choices?.[0]?.message?.content || '').trim();
 }

@@ -11,8 +11,10 @@ import {
   getGeminiApiKey,
   markModelUnavailable,
   prioritizeHealthyModels,
+  resolveLocalGemmaModel,
   resolveTextModels,
 } from './aiConfig.js';
+import { generateWithOllama } from './ollama.js';
 
 export interface RecordedToolStep {
   tool: string;
@@ -339,8 +341,66 @@ export async function extractAndSaveAutoMemories(
     return savedCount;
   }
 
+  const localGemma = await resolveLocalGemmaModel();
   const apiKey = getGeminiApiKey(config);
-  if (!apiKey) return savedCount;
+  if (!localGemma && !apiKey) return savedCount;
+
+  const extractPrompt = [
+    'استخرج فقط الحقائق والتفضيلات الدائمة عن المستخدم أو كمبيوتره أو مشاريعه أو أسلوبه المفضل من هذه المحادثة.',
+    'لا تستخرج أوامر مؤقتة عابرة مثل "كم الساعة" أو "افتح يوتيوب الآن".',
+    'أعد JSON فقط بهذا الشكل (أو مصفوفة فارغة إذا لم توجد حقيقة دائمة):',
+    '{"facts":[{"category":"preference|project|folder|person|routine|general","keySlug":"short_slug","content":"جملة عربية مختصرة جدًا"}]}',
+    `كلام المستخدم: ${userText.slice(0, 400)}`,
+    assistantReply ? `رد المساعد: ${assistantReply.slice(0, 200)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const saveFactsFromRaw = (raw: string): number => {
+    const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()) as {
+      facts?: Array<{ category?: string; keySlug?: string; content?: string }>;
+    };
+    const validCats = new Set(['preference', 'project', 'folder', 'person', 'routine', 'general']);
+    let added = 0;
+    for (const f of (parsed.facts || []).slice(0, 4)) {
+      const content = String(f.content || '').trim();
+      if (content.length < 5) continue;
+      const cat = (validCats.has(String(f.category)) ? f.category : 'general') as AssistantMemoryCategory;
+      const slug = makeSlug(String(f.keySlug || content.slice(0, 32)));
+      upsertAccountMemory(db, accountId, {
+        category: cat,
+        key: slug,
+        content,
+      });
+      added++;
+    }
+    return added;
+  };
+
+  if (localGemma) {
+    try {
+      const res = await generateWithOllama({
+        baseUrl: localGemma.baseUrl,
+        model: localGemma.model,
+        systemText: 'أعد JSON صالحًا فقط بدون أي شرح إضافي.',
+        contents: [{ role: 'user', parts: [{ text: extractPrompt }] }],
+        temperature: 0,
+        timeoutMs: 12_000,
+      });
+      const raw =
+        res.data.candidates?.[0]?.content?.parts
+          ?.filter((p) => typeof p.text === 'string' && !p.thought)
+          .map((p) => p.text || '')
+          .join('')
+          .trim() || '';
+      if (raw) {
+        savedCount += saveFactsFromRaw(raw);
+      }
+      return savedCount;
+    } catch {
+      return savedCount;
+    }
+  }
 
   try {
     const allModels = await resolveTextModels(config);
@@ -359,25 +419,7 @@ export async function extractAndSaveAutoMemories(
           headers: { 'Content-Type': 'application/json' },
           signal: ac.signal,
           body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: [
-                      'استخرج فقط الحقائق والتفضيلات الدائمة عن المستخدم أو كمبيوتره أو مشاريعه أو أسلوبه المفضل من هذه المحادثة.',
-                      'لا تستخرج أوامر مؤقتة عابرة مثل "كم الساعة" أو "افتح يوتيوب الآن".',
-                      'أعد JSON فقط بهذا الشكل (أو مصفوفة فارغة إذا لم توجد حقيقة دائمة):',
-                      '{"facts":[{"category":"preference|project|folder|person|routine|general","keySlug":"short_slug","content":"جملة عربية مختصرة جدًا"}]}',
-                      `كلام المستخدم: ${userText.slice(0, 400)}`,
-                      assistantReply ? `رد المساعد: ${assistantReply.slice(0, 200)}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join('\n'),
-                  },
-                ],
-              },
-            ],
+            contents: [{ role: 'user', parts: [{ text: extractPrompt }] }],
             generationConfig: {
               temperature: 0,
               maxOutputTokens: 220,
@@ -401,22 +443,7 @@ export async function extractAndSaveAutoMemories(
             .join('')
             .trim() || '';
         if (!raw) break;
-        const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()) as {
-          facts?: Array<{ category?: string; keySlug?: string; content?: string }>;
-        };
-        const validCats = new Set(['preference', 'project', 'folder', 'person', 'routine', 'general']);
-        for (const f of (parsed.facts || []).slice(0, 4)) {
-          const content = String(f.content || '').trim();
-          if (content.length < 5) continue;
-          const cat = (validCats.has(String(f.category)) ? f.category : 'general') as AssistantMemoryCategory;
-          const slug = makeSlug(String(f.keySlug || content.slice(0, 32)));
-          upsertAccountMemory(db, accountId, {
-            category: cat,
-            key: slug,
-            content,
-          });
-          savedCount++;
-        }
+        savedCount += saveFactsFromRaw(raw);
         break;
       } finally {
         clearTimeout(timer);

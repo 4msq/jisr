@@ -4,7 +4,7 @@ import type { Db } from '../db.js';
 import type { WsHub } from '../ws/hub.js';
 import type { ServerConfig } from '../config.js';
 import { authenticateToken, type AuthenticatedDevice } from '../auth.js';
-import { getGeminiApiKey, resolveLiveModels } from '../assistant/aiConfig.js';
+import { getGeminiApiKey, resolveLiveModels, resolveLocalGemmaModel } from '../assistant/aiConfig.js';
 import {
   PC_TOOL_DECLARATIONS,
   executePcTool,
@@ -532,6 +532,16 @@ export function registerLiveProxy(
 
       const connectUpstream = async (voice: LiveVoiceName, tz: string, smartMode: 'deep' | 'fast' = 'deep') => {
         closeUpstream();
+        const localGemma = await resolveLocalGemmaModel();
+        if (localGemma) {
+          sendJson(clientSocket, {
+            type: 'local_voice',
+            model: localGemma.model,
+            reason: 'المحادث الصوتي المحلي يعمل الآن عبر Gemma 4.',
+          });
+          clientSocket.close(1000, 'Local Gemma 4 Voice');
+          return;
+        }
         const apiKey = getGeminiApiKey(config);
         if (!apiKey) {
           sendJson(clientSocket, {

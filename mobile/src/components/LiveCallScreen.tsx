@@ -637,6 +637,13 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
             return;
           }
 
+          if (msg.type === 'local_voice') {
+            window.clearTimeout(connectGuard);
+            enterFallbackMode();
+            setNotice(null);
+            return;
+          }
+
           if (msg.type === 'unavailable') {
             window.clearTimeout(connectGuard);
             enterFallbackMode(
@@ -967,7 +974,7 @@ export const LiveCallScreen: React.FC<LiveCallScreenProps> = ({ open, onClose, p
     if (phase === 'tool') return 'جارٍ تنفيذ طلب على الكمبيوتر…';
     if (phase === 'speaking') return 'يتحدث…';
     if (phase === 'muted') return 'الميكروفون مكتوم';
-    return mode === 'fallback' ? 'الوضع الصوتي البديل — يستمع' : 'متصل — يستمع';
+    return mode === 'fallback' ? 'متصل محليًا — يستمع' : 'متصل — يستمع';
   })();
 
   const activeVoiceMeta = LIVE_VOICES.find((v) => v.id === voice) ?? LIVE_VOICES[0];

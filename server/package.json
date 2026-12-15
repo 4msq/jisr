@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.cjs",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/index.cjs --external:node:* && esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.mjs --external:@fastify/* --external:fastify --external:dotenv --external:node-forge --external:selfsigned --external:twilio --external:web-push --external:zod --external:luxon --external:rrule --external:node:*",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/index.cjs --external:node:* && esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.mjs --external:@fastify/* --external:fastify --external:dotenv --external:msedge-tts --external:node-forge --external:selfsigned --external:twilio --external:web-push --external:zod --external:luxon --external:rrule --external:node:*",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
     "@jisr/shared": "*",
     "dotenv": "^16.5.0",
     "fastify": "^5.3.2",
+    "msedge-tts": "^2.1.1",
     "node-forge": "^1.4.4",
     "selfsigned": "^2.4.1",
     "twilio": "^5.5.2",

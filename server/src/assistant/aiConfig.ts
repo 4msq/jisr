@@ -32,7 +32,7 @@ export function getLocalAiSettings(): LocalAiSettings {
   }
   const f = readSettingsFile();
   return {
-    provider: f.localProvider === 'gemini' ? 'gemini' : 'ollama',
+    provider: f.localProvider === 'ollama' ? 'ollama' : 'gemini',
     model: (process.env.OLLAMA_MODEL || f.localModel || 'gemma4:e2b').trim(),
     baseUrl: (process.env.OLLAMA_BASE_URL || f.ollamaUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, ''),
   };

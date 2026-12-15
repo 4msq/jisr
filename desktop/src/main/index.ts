@@ -735,7 +735,11 @@ app.whenReady().then(async () => {
   store = new DesktopStateStore(customDir);
   inputBridge = new InputBridge(InputBridge.resolveExePath());
 
-  if (!isTestTargetMode && process.env.JISR_EXTERNAL_SERVER !== '1') {
+  const configuredServer = store.getServerUrl();
+  const isLocalConfiguredServer =
+    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(configuredServer);
+
+  if (!isTestTargetMode && process.env.JISR_EXTERNAL_SERVER !== '1' && isLocalConfiguredServer) {
     embeddedServer = new EmbeddedServerManager({
       httpPort: 3456,
       httpsPort: 3457,

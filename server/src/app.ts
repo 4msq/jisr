@@ -31,6 +31,7 @@ import { registerMailRoutes } from './routes/mail.js';
 import { registerSearchRoutes } from './routes/search.js';
 import { registerMissionRoutes } from './routes/missions.js';
 import { registerTriggerRoutes } from './routes/triggers.js';
+import { registerSaduProxyRoutes } from './routes/saduProxy.js';
 import { ProactiveJarvisScheduler } from './proactive/scheduler.js';
 import { registerTtsRoutes } from './live/ttsRoute.js';
 import { registerLiveProxy } from './live/liveProxy.js';
@@ -173,6 +174,7 @@ export async function createApp(
   registerSearchRoutes(app, db);
   registerMissionRoutes(app, db, hub, push, config);
   registerTriggerRoutes(app, db, hub, push, config);
+  registerSaduProxyRoutes(app, db);
   registerIosProfileRoutes(app, config);
 
   const proactiveScheduler = new ProactiveJarvisScheduler(db, hub, push, now, config);

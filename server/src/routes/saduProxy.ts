@@ -1,0 +1,278 @@
+import type { FastifyInstance } from 'fastify';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Db } from '../db.js';
+import { DATA_DIR } from '../config.js';
+import { makeAuthPreHandler } from '../auth.js';
+
+const UPSTREAM_ORIGIN = 'https://sadugame.netlify.app';
+const PROXY_PREFIX = '/sadu-proxy';
+const COOKIE_NAME = 'jisr_sadu_proxy';
+const SESSION_FILE = path.join(DATA_DIR, 'sadu-session.json');
+const SECRET_FILE = path.join(DATA_DIR, 'sadu-proxy-secret.txt');
+
+function getOrCreateProxySecret(): string {
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const s = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (s.length >= 32) return s;
+    }
+  } catch {
+    // regenerate
+  }
+  const secret = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(SECRET_FILE), { recursive: true });
+    fs.writeFileSync(SECRET_FILE, secret, 'utf8');
+  } catch {
+    // in-memory fallback
+  }
+  return secret;
+}
+
+function mintProxyCookieValue(secret: string): string {
+  const ts = String(Date.now());
+  const sig = crypto.createHmac('sha256', secret).update(ts).digest('hex');
+  return `${ts}.${sig}`;
+}
+
+function verifyProxyCookie(cookieHeader: string | undefined, secret: string): boolean {
+  if (!cookieHeader) return false;
+  const parts = cookieHeader.split(';').map((p) => p.trim());
+  const match = parts.find((p) => p.startsWith(`${COOKIE_NAME}=`));
+  if (!match) return false;
+  const raw = decodeURIComponent(match.slice(COOKIE_NAME.length + 1));
+  const [ts, sig] = raw.split('.');
+  if (!ts || !sig) return false;
+  const expected = crypto.createHmac('sha256', secret).update(ts).digest('hex');
+  if (sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
+function loadSavedSaduStorage(): Record<string, string> {
+  try {
+    if (fs.existsSync(SESSION_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8')) as {
+        entries?: Record<string, string>;
+      };
+      if (parsed.entries && typeof parsed.entries === 'object') {
+        return parsed.entries;
+      }
+    }
+  } catch {
+    // ignore corrupt file
+  }
+  return {};
+}
+
+function saveSaduStorage(entries: Record<string, string>): void {
+  try {
+    fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
+    fs.writeFileSync(
+      SESSION_FILE,
+      JSON.stringify({ entries, updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch {
+    // ignore write errors
+  }
+}
+
+function buildInjectedBridgeScript(savedEntries: Record<string, string>): string {
+  const serialized = JSON.stringify(savedEntries).replace(/</g, '\\u003c');
+  return `<script>
+(function(){
+  var PREFIX = ${JSON.stringify(PROXY_PREFIX)};
+  var SAVED = ${serialized};
+  try {
+    var keys = Object.keys(SAVED || {});
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (typeof SAVED[k] === 'string' && !localStorage.getItem(k)) {
+        localStorage.setItem(k, SAVED[k]);
+      }
+    }
+  } catch (e) {}
+
+  var syncTimer = null;
+  function scheduleSync() {
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(function() {
+      try {
+        var dump = {};
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (!k) continue;
+          if (/sadu|token|auth|owner|sb-|supabase/i.test(k)) {
+            var v = localStorage.getItem(k);
+            if (typeof v === 'string') dump[k] = v;
+          }
+        }
+        origFetch(PREFIX + '/__jisr_session', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ entries: dump })
+        }).catch(function(){});
+      } catch (e) {}
+    }, 350);
+  }
+
+  try {
+    var origSetItem = Storage.prototype.setItem;
+    var origRemoveItem = Storage.prototype.removeItem;
+    Storage.prototype.setItem = function(k, v) {
+      var r = origSetItem.apply(this, arguments);
+      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase/i.test(String(k))) {
+        scheduleSync();
+      }
+      return r;
+    };
+    Storage.prototype.removeItem = function(k) {
+      var r = origRemoveItem.apply(this, arguments);
+      if (this === window.localStorage && /sadu|token|auth|owner|sb-|supabase/i.test(String(k))) {
+        scheduleSync();
+      }
+      return r;
+    };
+  } catch (e) {}
+
+  var origFetch = window.fetch.bind(window);
+  function rewriteUrl(u) {
+    if (typeof u !== 'string') return u;
+    if (u.startsWith(PREFIX + '/')) return u;
+    if (u.startsWith('/api/') || u.startsWith('/.netlify/') || u.startsWith('/admin/')) {
+      return PREFIX + u;
+    }
+    if (u.startsWith(${JSON.stringify(UPSTREAM_ORIGIN + '/')})) {
+      return PREFIX + u.slice(${UPSTREAM_ORIGIN.length});
+    }
+    return u;
+  }
+  window.fetch = function(input, init) {
+    if (typeof input === 'string') {
+      return origFetch(rewriteUrl(input), init);
+    }
+    if (input && typeof Request !== 'undefined' && input instanceof Request) {
+      var nextUrl = rewriteUrl(input.url);
+      if (nextUrl !== input.url) {
+        return origFetch(new Request(nextUrl, input), init);
+      }
+    }
+    return origFetch(input, init);
+  };
+})();
+</script>`;
+}
+
+export function registerSaduProxyRoutes(app: FastifyInstance, db: Db) {
+  const requireAuth = makeAuthPreHandler(db, false);
+  const proxySecret = getOrCreateProxySecret();
+
+  // Mint HttpOnly cookie for authenticated Jisr Mobile / Desktop device so the embedded Sadu dashboard loads seamlessly
+  app.post('/api/sadu/cookie', { preHandler: requireAuth }, async (req, reply) => {
+    const val = mintProxyCookieValue(proxySecret);
+    const isHttps =
+      req.protocol === 'https' ||
+      String(req.headers['x-forwarded-proto'] || '').includes('https');
+    const cookieParts = [
+      `${COOKIE_NAME}=${encodeURIComponent(val)}`,
+      `Path=${PROXY_PREFIX}`,
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=2592000',
+      ...(isHttps ? ['Secure'] : []),
+    ];
+    reply.header('Set-Cookie', cookieParts.join('; '));
+    const saved = loadSavedSaduStorage();
+    return {
+      ok: true,
+      url: `${PROXY_PREFIX}/reports`,
+      hasSavedSession: Object.keys(saved).length > 0,
+    };
+  });
+
+  app.post(`${PROXY_PREFIX}/__jisr_session`, async (req, reply) => {
+    if (!verifyProxyCookie(req.headers.cookie, proxySecret)) {
+      return reply.code(401).send({ error: 'غير مصرح' });
+    }
+    const body = (req.body || {}) as { entries?: Record<string, string> };
+    if (body.entries && typeof body.entries === 'object') {
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(body.entries)) {
+        if (typeof v === 'string' && k.length <= 120 && v.length <= 16_000) {
+          clean[k] = v;
+        }
+      }
+      saveSaduStorage(clean);
+    }
+    return { ok: true };
+  });
+
+  app.all(`${PROXY_PREFIX}/*`, async (req, reply) => {
+    if (!verifyProxyCookie(req.headers.cookie, proxySecret)) {
+      return reply.code(401).type('text/html; charset=utf-8').send(
+        '<!doctype html><html lang="ar" dir="rtl"><body style="background:#0b1220;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><p>افتح لوحة سدو من داخل تطبيق جسر.</p></body></html>'
+      );
+    }
+
+    const rawUrl = req.raw.url || `${PROXY_PREFIX}/reports`;
+    const subPath = rawUrl.startsWith(PROXY_PREFIX) ? rawUrl.slice(PROXY_PREFIX.length) || '/reports' : '/reports';
+    const upstreamUrl = `${UPSTREAM_ORIGIN}${subPath.startsWith('/') ? subPath : `/${subPath}`}`;
+
+    const forwardHeaders: Record<string, string> = {
+      'user-agent': String(req.headers['user-agent'] || 'Jisr-Sadu-Bridge/1.0'),
+      accept: String(req.headers.accept || '*/*'),
+    };
+    for (const h of ['authorization', 'x-owner-device', 'content-type', 'accept-language']) {
+      const v = req.headers[h];
+      if (typeof v === 'string' && v) forwardHeaders[h] = v;
+    }
+
+    const method = (req.method || 'GET').toUpperCase();
+    let bodyToSend: Uint8Array | string | undefined;
+    if (method !== 'GET' && method !== 'HEAD') {
+      if (Buffer.isBuffer(req.body)) {
+        bodyToSend = new Uint8Array(req.body);
+      } else if (typeof req.body === 'string') {
+        bodyToSend = req.body;
+      } else if (req.body !== undefined && req.body !== null) {
+        bodyToSend = JSON.stringify(req.body);
+        if (!forwardHeaders['content-type']) {
+          forwardHeaders['content-type'] = 'application/json';
+        }
+      }
+    }
+
+    try {
+      const upRes = await fetch(upstreamUrl, {
+        method,
+        headers: forwardHeaders,
+        body: bodyToSend as BodyInit | undefined,
+        redirect: 'follow',
+      });
+
+      const contentType = upRes.headers.get('content-type') || 'application/octet-stream';
+      reply.code(upRes.status);
+      reply.header('Content-Type', contentType);
+      reply.header('Cache-Control', 'no-store');
+
+      if (contentType.includes('text/html')) {
+        let html = await upRes.text();
+        html = html
+          .replace(/(href|src)=["']\/(admin|favicon|apple-touch-icon)/gi, `$1="${PROXY_PREFIX}/$2`)
+          .replace('</head>', `${buildInjectedBridgeScript(loadSavedSaduStorage())}\n</head>`);
+        return reply.send(html);
+      }
+
+      const buf = Buffer.from(await upRes.arrayBuffer());
+      return reply.send(buf);
+    } catch (err) {
+      return reply.code(502).send({
+        error: 'تعذّر الاتصال بلوحة سدو حاليًا',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+}

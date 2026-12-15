@@ -1,9 +1,59 @@
 import type { FastifyInstance } from 'fastify';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import type { ServerConfig } from '../config.js';
 import { makeAuthPreHandler } from '../auth.js';
 import { getGeminiApiKey, resolveTtsModels } from '../assistant/aiConfig.js';
+
+const EDGE_NEURAL_VOICE_MAP: Record<LiveVoiceName, string> = {
+  Orus: 'ar-SA-HamedNeural',      // صوت سعودي رجالي فخم وعميق
+  Charon: 'ar-AE-HamdanNeural',   // صوت خليجي رجالي رصين
+  Fenrir: 'ar-KW-FahedNeural',    // صوت خليجي قوي وحازم
+  Puck: 'ar-EG-ShakirNeural',     // صوت عربي حيوي وسريع
+  Kore: 'ar-SA-ZariyahNeural',    // صوت سعودي نسائي واضح
+  Aoede: 'ar-AE-FatimaNeural',    // صوت خليجي دافئ وطبيعي
+};
+
+const edgeTtsCache = new Map<string, { audio: Buffer; voice: string }>();
+
+async function synthesizeEdgeNeuralTts(
+  text: string,
+  voiceName: LiveVoiceName
+): Promise<{ audio: Buffer; contentType: string; model: string }> {
+  const clean = cleanTextForSpeech(text);
+  if (!clean) {
+    throw new Error('لا يوجد نص قابل للقراءة الصوتية');
+  }
+  const edgeVoice = EDGE_NEURAL_VOICE_MAP[voiceName] || 'ar-SA-HamedNeural';
+  const cacheKey = `${edgeVoice}::${clean}`;
+  if (clean.length <= MAX_CACHE_TEXT_LEN) {
+    const hit = edgeTtsCache.get(cacheKey);
+    if (hit) {
+      return { audio: hit.audio, contentType: 'audio/mpeg', model: `neural/${hit.voice}` };
+    }
+  }
+
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const { audioStream } = tts.toStream(clean);
+  const chunks: Buffer[] = [];
+  for await (const chunk of audioStream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const audio = Buffer.concat(chunks);
+  if (audio.length < 256) {
+    throw new Error('بيانات الصوت العصبي فارغة');
+  }
+  if (clean.length <= MAX_CACHE_TEXT_LEN) {
+    edgeTtsCache.set(cacheKey, { audio, voice: edgeVoice });
+    if (edgeTtsCache.size > MAX_CACHE_ITEMS) {
+      const oldest = edgeTtsCache.keys().next().value;
+      if (oldest !== undefined) edgeTtsCache.delete(oldest);
+    }
+  }
+  return { audio, contentType: 'audio/mpeg', model: `neural/${edgeVoice}` };
+}
 
 export const ALLOWED_LIVE_VOICES = ['Orus', 'Charon', 'Kore', 'Aoede', 'Puck', 'Fenrir'] as const;
 export type LiveVoiceName = (typeof ALLOWED_LIVE_VOICES)[number];
@@ -194,19 +244,31 @@ export function registerTtsRoutes(app: FastifyInstance, db: Db, config: ServerCo
       return reply.code(400).send({ error: 'النص المطلوب نطقه غير صالح' });
     }
 
-    if (!getGeminiApiKey(config)) {
-      return reply.code(503).send({ error: 'النطق الاحترافي غير متاح — مفتاح Gemini غير مُعدّ' });
+    const voiceName = normalizeVoiceName(parsed.data.voice);
+    // 1. Prefer Gemini TTS when Gemini API key is configured (original behavior)
+    if (getGeminiApiKey(config)) {
+      try {
+        const { wav, model } = await synthesizeGeminiTts(config, parsed.data.text, voiceName);
+        return reply
+          .header('Content-Type', 'audio/wav')
+          .header('Cache-Control', 'private, max-age=300')
+          .header('X-Jisr-Tts-Model', model)
+          .header('X-Jisr-Tts-Voice', voiceName)
+          .send(wav);
+      } catch {
+        // Fallback to Neural TTS below if Gemini TTS fails
+      }
     }
 
-    const voiceName = normalizeVoiceName(parsed.data.voice);
+    // 2. Fallback: Studio-grade Microsoft Neural Arabic Voice (ar-SA-HamedNeural etc.)
     try {
-      const { wav, model } = await synthesizeGeminiTts(config, parsed.data.text, voiceName);
+      const { audio, contentType, model } = await synthesizeEdgeNeuralTts(parsed.data.text, voiceName);
       return reply
-        .header('Content-Type', 'audio/wav')
+        .header('Content-Type', contentType)
         .header('Cache-Control', 'private, max-age=300')
         .header('X-Jisr-Tts-Model', model)
         .header('X-Jisr-Tts-Voice', voiceName)
-        .send(wav);
+        .send(audio);
     } catch (err) {
       return reply.code(503).send({
         error: 'تعذّر تشغيل النطق الاحترافي حاليًا',

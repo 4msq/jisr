@@ -10,18 +10,12 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATA_DIR
-        value: /data
+        value: /tmp/jisr-data
       - key: DATABASE_PATH
-        value: /data/jisr.sqlite
+        value: /tmp/jisr-data/jisr.sqlite
       - key: LAN_HTTPS_PORT
         value: "0"
       - key: DEFAULT_TIMEZONE
         value: Asia/Riyadh
       - key: GEMINI_API_KEY
         sync: false
-      - key: PUBLIC_URL
-        sync: false
-    disk:
-      name: jisr-data
-      mountPath: /data
-      sizeGB: 1

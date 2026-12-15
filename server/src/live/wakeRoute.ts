@@ -6,8 +6,10 @@ import {
   getGeminiApiKey,
   markModelUnavailable,
   prioritizeHealthyModels,
+  resolveLocalGemmaModel,
   resolveTextModels,
 } from '../assistant/aiConfig.js';
+import { analyzeAudioWithOllama } from '../assistant/ollama.js';
 
 // Strict wake-word patterns: matches ONLY explicit calls to "جسر" / "Jisr"
 // Supports vocative ("يا جسر", "ياجسر", "ي جسر", "هاي جسر", "هلا جسر", "ألو جسر", "hey jisr")
@@ -295,9 +297,121 @@ export function registerWakeRoutes(app: FastifyInstance, db: Db, config: ServerC
       return { triggered: false, transcript: '', command: '', reason: 'too_short' };
     }
 
+    const stage1Prompt = [
+      'أنت محرك نسخ صوتي حرفي (Speech-to-Text) دقيق جدًا للعربية والإنجليزية.',
+      'استمع للتسجيل الصوتي القصير وانسخ الكلام البشري المسموع بحرفية تامة كما نُطق.',
+      'قواعد:',
+      '- إذا كان التسجيل صمتًا أو ضوضاء فقط أو نقر مفاتيح بدون كلام واضح: اجعل transcript فارغًا "" و isClearSpeech = false.',
+      '- لا تخمّن كلمات غير موجودة.',
+      '- أعد JSON فقط بهذا الشكل:',
+      '{"transcript": "النص الحرفي المسموع فقط", "isClearSpeech": true/false}',
+    ].join('\n');
+
+    const parseJsonLoose = (raw: string): Record<string, unknown> | null => {
+      try {
+        const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const firstBrace = cleaned.indexOf('{');
+        const lastBrace = cleaned.lastIndexOf('}');
+        const slice = firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned;
+        return JSON.parse(slice) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    };
+
+    // 1. LOCAL GEMMA 4 NATIVE AUDIO PATH (100% local, zero Gemini API key required!)
+    const localGemma = await resolveLocalGemmaModel();
+    if (localGemma) {
+      try {
+        const raw1 = await analyzeAudioWithOllama({
+          baseUrl: localGemma.baseUrl,
+          model: localGemma.model,
+          audioBase64,
+          mimeType,
+          prompt: stage1Prompt,
+          timeoutMs: 12_000,
+        });
+        const stage1 = parseJsonLoose(raw1);
+        const blindTranscript =
+          typeof stage1?.transcript === 'string'
+            ? stage1.transcript.trim()
+            : (!raw1.includes('{') ? raw1.trim() : '');
+        const isClearSpeech = stage1 ? stage1.isClearSpeech !== false : Boolean(blindTranscript);
+        const modelTag = `ollama/${localGemma.model}`;
+
+        if (!blindTranscript) {
+          return { triggered: false, transcript: '', command: '', reason: 'no_clear_speech', model: modelTag };
+        }
+
+        const analysis = analyzeWakeTranscript(blindTranscript, { strictVocative });
+        if (!analysis.matched) {
+          if (!isClearSpeech) {
+            return { triggered: false, transcript: '', command: '', reason: 'no_clear_speech', model: modelTag };
+          }
+          return {
+            triggered: false,
+            transcript: analysis.transcript,
+            command: '',
+            reason: analysis.reason || 'no_wake_word',
+            model: modelTag,
+          };
+        }
+
+        if (analysis.hasVocative || !analysis.command) {
+          return {
+            triggered: true,
+            transcript: analysis.transcript,
+            command: analysis.command,
+            hasVocative: analysis.hasVocative,
+            model: modelTag,
+          };
+        }
+
+        // Stage 2 confirmation on Local Gemma 4 for bare "جسر + كلام"
+        const raw2 = await analyzeAudioWithOllama({
+          baseUrl: localGemma.baseUrl,
+          model: localGemma.model,
+          audioBase64,
+          mimeType,
+          prompt: [
+            `تم نسخ هذا التسجيل الصوتي إلى: "${analysis.transcript}"`,
+            'هل المتحدث ينادي مساعدًا ذكيًا اسمه «جسر» ويطلب منه شيئًا، أم يتحدث عن جسر حقيقي/طريق؟',
+            'أعد JSON فقط بهذا الشكل:',
+            '{"calledJisr": true/false, "confidence": 0.0, "command": "الطلب بعد كلمة جسر"}',
+          ].join('\n'),
+          timeoutMs: 10_000,
+        }).catch(() => '');
+        const stage2 = parseJsonLoose(raw2);
+        if (!stage2) {
+          return {
+            triggered: true,
+            transcript: analysis.transcript,
+            command: analysis.command,
+            hasVocative: false,
+            model: modelTag,
+          };
+        }
+        const conf = typeof stage2.confidence === 'number' ? stage2.confidence : 0;
+        const decision = evaluateWakeDecision({
+          transcript: analysis.transcript,
+          calledJisr: stage2.calledJisr === true,
+          confidence: stage2.calledJisr === true && conf >= 0.8 ? Math.max(conf, 0.91) : conf,
+          command: typeof stage2.command === 'string' ? stage2.command : '',
+          strictVocative,
+          isClearSpeech,
+        });
+        return { ...decision, model: modelTag };
+      } catch {
+        // Fall through to Gemini only if API key exists; otherwise return non-fatal silence
+        if (!getGeminiApiKey(config)) {
+          return { triggered: false, transcript: '', command: '', reason: 'local_audio_busy' };
+        }
+      }
+    }
+
     const apiKey = getGeminiApiKey(config);
     if (!apiKey) {
-      return reply.code(503).send({ error: 'مفتاح Gemini API غير مفعّل' });
+      return reply.code(503).send({ error: 'لا يوجد نموذج صوتي متاح (شغّل Gemma 4 المحلي أو أضف مفتاح Gemini API)' });
     }
 
     const allModels = await resolveTextModels(config);
@@ -435,5 +549,49 @@ export function registerWakeRoutes(app: FastifyInstance, db: Db, config: ServerC
     }
 
     return { triggered: false, transcript: '', command: '', reason: 'no_model' };
+  });
+
+  // Direct local Gemma 4 Arabic speech-to-text endpoint for Desktop & Mobile local voice calls
+  app.post('/api/ai/transcribe', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as { audioBase64?: string; mimeType?: string };
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/wav';
+    if (!audioBase64 || audioBase64.length < 2400) {
+      return { ok: true, transcript: '' };
+    }
+    const localGemma = await resolveLocalGemmaModel();
+    if (!localGemma) {
+      return reply.code(503).send({ ok: false, error: 'نموذج Gemma 4 المحلي غير متصل' });
+    }
+    try {
+      const raw = await analyzeAudioWithOllama({
+        baseUrl: localGemma.baseUrl,
+        model: localGemma.model,
+        audioBase64,
+        mimeType,
+        prompt: [
+          'انسخ الكلام البشري في هذا التسجيل الصوتي بدقة حرفية بالعربية (أو الإنجليزية كما نُطق).',
+          'إذا لم يوجد كلام واضح أعد JSON فارغًا.',
+          'أعد JSON فقط: {"transcript": "..."}',
+        ].join('\n'),
+        timeoutMs: 15_000,
+      });
+      let transcript = '';
+      try {
+        const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const fb = cleaned.indexOf('{');
+        const lb = cleaned.lastIndexOf('}');
+        const parsed = JSON.parse(fb >= 0 && lb > fb ? cleaned.slice(fb, lb + 1) : cleaned) as { transcript?: string };
+        transcript = typeof parsed.transcript === 'string' ? parsed.transcript.trim() : '';
+      } catch {
+        transcript = raw.replace(/^["']|["']$/g, '').trim();
+      }
+      return { ok: true, transcript, model: `ollama/${localGemma.model}` };
+    } catch (err) {
+      return reply.code(500).send({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذّر تفريغ الصوت محليًا',
+      });
+    }
   });
 }

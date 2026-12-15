@@ -26,6 +26,7 @@ import { rowToTaskRecord, saveTaskDirect, getCurrentTaskSeq, type RawTaskRow } f
 import { queryAccountDownloads } from '../routes/downloads.js';
 import type { CallScheduler } from '../calls/scheduler.js';
 import { getGeminiApiKey, resolveLocalGemmaModel, resolveTextModels } from './aiConfig.js';
+import { analyzeAudioWithOllama } from './ollama.js';
 import { callGeminiFallback, runGeminiAgentLoop } from './gemini.js';
 import { tryInstantFastPath } from './fastPath.js';
 import { resolvePendingConfirmation } from './pcTools.js';
@@ -105,6 +106,22 @@ export class AssistantEngine {
   }): Promise<{ text: string; confidence: number; provider: 'gemini' | 'browser_hint' | 'unavailable' }> {
     if (input.hintText && input.hintText.trim()) {
       return { text: input.hintText.trim(), confidence: 0.92, provider: 'browser_hint' };
+    }
+    const localGemma = await resolveLocalGemmaModel();
+    if (localGemma && input.audioBase64) {
+      try {
+        const raw = await analyzeAudioWithOllama({
+          baseUrl: localGemma.baseUrl,
+          model: localGemma.model,
+          audioBase64: input.audioBase64,
+          mimeType: input.mimeType || 'audio/wav',
+          prompt: 'فرّغ التسجيل الصوتي التالي إلى نص عربي دقيق فقط دون أي شرح إضافي:',
+          timeoutMs: 15_000,
+        });
+        if (raw) return { text: raw, confidence: 0.9, provider: 'gemini' };
+      } catch {
+        // fall through
+      }
     }
     const apiKey = getGeminiApiKey(this.config);
     if (apiKey && input.audioBase64) {
@@ -631,7 +648,7 @@ export class AssistantEngine {
       try {
         const recentHistory = this.getHistory(accountId)
           .slice(0, -1)
-          .slice(-16)
+          .slice(-20)
           .map((m) => ({ role: m.role, text: m.text }));
         const agentRes = await runGeminiAgentLoop({
           ctx: {

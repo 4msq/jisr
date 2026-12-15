@@ -68,7 +68,8 @@ sw.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/ws') ||
     url.pathname.startsWith('/webhooks/') ||
     url.pathname.startsWith('/dev/') ||
-    url.pathname.startsWith('/install/')
+    url.pathname.startsWith('/install/') ||
+    url.pathname.startsWith('/sadu-proxy/')
   ) {
     return;
   }
