@@ -45,17 +45,61 @@ describe('Ultra-Accurate Saudi Bank SMS & Apple Pay Payment Parser', () => {
     expect(r2.category).toBe('توصيل');
     expect(r2.necessity).toBe('unnecessary');
     expect(r2.walletHint).toBe('STC Pay');
+
+    // Barq (برق) Arabic & English SMS
+    const barqAr = parsePaymentPayload({
+      rawText: 'تم خصم 24.50 ريال لدى Starbucks عبر بطاقة برق',
+      sender: 'Barq',
+    });
+    expect(barqAr.accepted).toBe(true);
+    expect(barqAr.amount).toBe(24.5);
+    expect(barqAr.merchant).toBe('Starbucks');
+    expect(barqAr.walletHint).toBe('برق');
+
+    const barqEn = parsePaymentPayload({
+      rawText: 'Purchase of SAR 55.00 at Aldrees Fuel using Barq card *5512',
+    });
+    expect(barqEn.accepted).toBe(true);
+    expect(barqEn.amount).toBe(55);
+    expect(barqEn.walletHint).toBe('برق');
+    expect(barqEn.cardLast4).toBe('5512');
+
+    // SNB AlAhli (البنك الأهلي) Arabic SMS
+    const snbAr = parsePaymentPayload({
+      rawText: 'عملية شراء نقاط بيع\nمن بطاقة الأهلي *4821\nمبلغ: 35.00 ريال\nلدى: البيك',
+      sender: 'AlAhliBank',
+    });
+    expect(snbAr.accepted).toBe(true);
+    expect(snbAr.amount).toBe(35);
+    expect(snbAr.merchant).toContain('البيك');
+    expect(snbAr.walletHint).toBe('البنك الأهلي');
+    expect(snbAr.cardLast4).toBe('4821');
   });
 
-  it('automatically ignores OTP codes, declined transactions, and salary deposits', () => {
+  it('automatically ignores OTP codes and declined transactions, while tracking incoming & outgoing transfers', () => {
     const otp = parsePaymentPayload({ rawText: 'رمز التحقق لعملية شراء بمبلغ 50 ريال هو 482910 لا تشارك الرمز' });
     expect(otp.accepted).toBe(false);
 
     const declined = parsePaymentPayload({ rawText: 'عملية مرفوضة بمبلغ 120 ريال لدى جرير - رصيد غير كاف' });
     expect(declined.accepted).toBe(false);
 
-    const deposit = parsePaymentPayload({ rawText: 'تم إيداع مبلغ 9000 ريال راتب شهري في حسابك' });
-    expect(deposit.accepted).toBe(false);
+    const incoming = parsePaymentPayload({
+      rawText: 'حوالة واردة بمبلغ 500 ريال من خالد إلى حسابك في البنك الأهلي',
+      sender: 'AlAhliBank',
+    });
+    expect(incoming.accepted).toBe(true);
+    expect(incoming.direction).toBe('transfer_in');
+    expect(incoming.amount).toBe(500);
+    expect(incoming.walletHint).toBe('البنك الأهلي');
+
+    const outgoing = parsePaymentPayload({
+      rawText: 'تم تحويل مبلغ 120 ريال إلى محمد عبر برق',
+      sender: 'Barq',
+    });
+    expect(outgoing.accepted).toBe(true);
+    expect(outgoing.direction).toBe('transfer_out');
+    expect(outgoing.amount).toBe(120);
+    expect(outgoing.walletHint).toBe('برق');
   });
 
   it('produces identical anti-duplicate fingerprint for Apple Pay + SMS within the same bucket', () => {

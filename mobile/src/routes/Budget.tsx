@@ -34,12 +34,24 @@ import type {
 import { apiFetch, phoneWs } from '../lib/api';
 import { hapticTap } from '../ui/routes';
 
+interface BudgetIncomeItem {
+  id: string;
+  walletId: string | null;
+  walletName: string | null;
+  title: string;
+  amount: number;
+  dateIso: string;
+  notes: string;
+  createdAt: string;
+}
+
 interface BudgetOverviewResponse {
   ok: boolean;
   summary: BudgetSummaryDto;
   wallets: BudgetWalletDto[];
   obligations: BudgetObligationDto[];
   expenses: BudgetExpenseDto[];
+  incomes?: BudgetIncomeItem[];
   localAudit?: UnnecessarySpendAnalysisDto;
 }
 
@@ -125,7 +137,7 @@ export const BudgetPage: React.FC = () => {
   const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
 
   // Expenses filter
-  const [expFilter, setExpFilter] = useState<'today' | 'all' | 'unnecessary'>('today');
+  const [expFilter, setExpFilter] = useState<'today' | 'all' | 'unnecessary' | 'incomes'>('today');
 
   // AI unnecessary spend analysis
   const [analysis, setAnalysis] = useState<UnnecessarySpendAnalysisDto | null>(null);
@@ -267,18 +279,26 @@ export const BudgetPage: React.FC = () => {
         recorded?: boolean;
         duplicate?: boolean;
         ignored?: boolean;
+        direction?: 'expense' | 'transfer_out' | 'transfer_in';
         reason?: string;
         message?: string;
         matchedWalletName?: string | null;
-        parsed?: { amount: number; merchant: string; category: string };
+        notification?: { title: string; body: string };
+        parsed?: { amount: number; merchant: string; category: string; direction?: string };
       }>('/api/budget/auto-track/test', {
         method: 'POST',
         body: JSON.stringify({ rawText: raw, source: 'paste', tz: viewerTz }),
       });
       if (res.recorded && res.parsed) {
-        setSmsResultMsg(
-          `✅ تم الخصم فورًا: ${res.parsed.amount} ${currency} لدى «${res.parsed.merchant}» (${res.parsed.category}) من ${res.matchedWalletName || 'المحفظة'}`
-        );
+        if (res.direction === 'transfer_in') {
+          setSmsResultMsg(
+            `💚 ${res.notification?.title || `وصلتك حوالة واردة +${res.parsed.amount} ${currency}`} — ${res.notification?.body || `أُضيفت إلى ${res.matchedWalletName || 'المحفظة'}`}`
+          );
+        } else {
+          setSmsResultMsg(
+            `✅ ${res.notification?.title || `تم الخصم فورًا: ${res.parsed.amount} ${currency}`} — ${res.notification?.body || `${res.parsed.merchant} من ${res.matchedWalletName || 'المحفظة'}`}`
+          );
+        }
         setSmsPasteInput('');
         await loadOverview();
       } else if (res.duplicate) {
@@ -1009,7 +1029,7 @@ export const BudgetPage: React.FC = () => {
                 ⚡ الربط الأسرع والأدق 100% — Apple Pay التلقائي على الآيفون (مرة واحدة فقط):
               </strong>
               <div>1. افتح تطبيق <strong>الاختصارات (Shortcuts)</strong> ← تبويب <strong>التحكم التلقائي (Automation)</strong> ← <strong>+</strong>.</div>
-              <div>2. اختر <strong>المعاملة (Transaction)</strong> ← اختر كل بطاقاتك ← فعّل <strong>«تشغيل فورًا (Run Immediately)»</strong> ← التالي ← اختصار جديد فارغ.</div>
+              <div>2. اختر <strong>المعاملة (Transaction)</strong> ← اختر بطاقتي <strong>برق (Barq)</strong> و<strong>البنك الأهلي (SNB)</strong> ← فعّل <strong>«تشغيل فورًا (Run Immediately)»</strong> ← التالي ← اختصار جديد فارغ.</div>
               <div>3. أضف إجراء <strong>«إحضار محتويات URL (Get Contents of URL)»</strong> والصق الرابط أعلاه.</div>
               <div>
                 4. افتح السهم في الإجراء: الطريقة <strong>POST</strong> ← نص الطلب <strong>JSON</strong> ← أضف 3 حقول من <em>إدخال الاختصار (Shortcut Input)</em>:
@@ -1020,10 +1040,10 @@ export const BudgetPage: React.FC = () => {
                 </div>
               </div>
               <div className="muted" style={{ fontSize: '0.73rem' }}>
-                💡 لرسائل البنوك (SMS): نفس الطريقة باختيار <strong>الرسالة (Message)</strong> من بنوكك (AlRajhi / SNB / STCPay / Alinma) مع حقل JSON واحد: <code className="ltr">rawText → نص الرسالة</code>. نظام منع التكرار الذكي يمنع الخصم مرتين تلقائيًا لو وصلت رسالة البنك بعد Apple Pay!
+                💡 لرسائل البنوك (SMS): نفس الطريقة باختيار <strong>الرسالة (Message)</strong> من <strong>Barq</strong> و<strong>AlAhli / SNB</strong> مع حقل JSON واحد: <code className="ltr">rawText → نص الرسالة</code>. نظام منع التكرار الذكي يمنع الخصم مرتين لو وصلت الرسالة بعد Apple Pay!
               </div>
               <div className="muted" style={{ fontSize: '0.73rem' }}>
-                🏦 نصيحة: اكتب آخر 4 أرقام البطاقة في اسم المحفظة (مثال: <strong>الراجحي 4821</strong>) عشان يطابق المحفظة بدقة 100%.
+                🏦 نصيحة: اكتب آخر 4 أرقام بطاقة الأهلي أو برق في اسم المحفظة (مثال: <strong>برق 5512</strong> أو <strong>الأهلي 4821</strong>) لمطابقة 100%.
               </div>
             </div>
 
@@ -1031,41 +1051,50 @@ export const BudgetPage: React.FC = () => {
             <div className="col" style={{ gap: 8 }}>
               <div className="row" style={{ gap: 6 }}>
                 <MessageSquareText size={16} color="#34d399" />
-                <strong style={{ fontSize: '0.82rem' }}>اختبار حي / لصق رسالة بنك الآن:</strong>
+                <strong style={{ fontSize: '0.82rem' }}>اختبار حي / لصق رسالة برق أو الأهلي الآن:</strong>
               </div>
               <div className="quick-preset-row">
                 <button
                   type="button"
                   className="quick-preset-chip"
                   onClick={() =>
-                    setSmsPasteInput('شراء عبر نقاط البيع\nبطاقة: 4821\nمبلغ: 24.50 SAR\nلدى: Starbucks')
+                    setSmsPasteInput('تم خصم 24.50 ريال لدى Starbucks عبر بطاقة برق')
                   }
                 >
-                  تجربة رسالة الراجحي
+                  دفع برق (Barq)
                 </button>
                 <button
                   type="button"
                   className="quick-preset-chip"
                   onClick={() =>
-                    setSmsPasteInput('تم خصم 32.00 ريال في هنقرستيشن عبر STC Pay')
+                    setSmsPasteInput('عملية شراء نقاط بيع\nمن بطاقة الأهلي *4821\nمبلغ: 35.00 ريال\nلدى: البيك')
                   }
                 >
-                  تجربة رسالة STC Pay
+                  دفع الأهلي (SNB)
                 </button>
                 <button
                   type="button"
                   className="quick-preset-chip"
                   onClick={() =>
-                    setSmsPasteInput('PoS Purchase Amount: SAR 55.00 At: Aldrees Fuel via Apple Pay')
+                    setSmsPasteInput('تم تحويل مبلغ 100 ريال إلى محمد عبر برق')
                   }
                 >
-                  تجربة رسالة Apple Pay
+                  حوالة صادرة (أنت حوّلت)
+                </button>
+                <button
+                  type="button"
+                  className="quick-preset-chip"
+                  onClick={() =>
+                    setSmsPasteInput('حوالة واردة بمبلغ 500 ريال من خالد إلى حسابك في البنك الأهلي')
+                  }
+                >
+                  حوالة واردة (حوّلوا لك)
                 </button>
               </div>
               <textarea
                 className="input"
                 rows={3}
-                placeholder="الصق أي رسالة خصم بنكية هنا (الراجحي، الأهلي، الإنماء، STC Pay، مدى...) وسيتم قراءتها وخصمها تلقائيًا..."
+                placeholder="الصق أي رسالة خصم من برق (Barq) أو البنك الأهلي (SNB) هنا وسيتم قراءتها وخصمها فورًا..."
                 value={smsPasteInput}
                 onChange={(e) => setSmsPasteInput(e.target.value)}
               />
@@ -1124,7 +1153,7 @@ export const BudgetPage: React.FC = () => {
               <input
                 className="input"
                 style={{ flex: 2 }}
-                placeholder="اسم المحفظة (مثال: الراجحي، Urpay، الأهلي)"
+                placeholder="اسم المحفظة (مثال: برق 5512 أو الأهلي 4821)"
                 value={wName}
                 onChange={(e) => setWName(e.target.value)}
                 required
@@ -1408,15 +1437,16 @@ export const BudgetPage: React.FC = () => {
         )}
       </section>
 
-      {/* 6. Expenses Ledger */}
+      {/* 6. Expenses & Incoming Transfers Ledger */}
       <section className="card col" style={{ gap: 12 }}>
         <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <h2 className="card-title" style={{ margin: 0 }}>سجل المصاريف</h2>
-          <div className="row" style={{ gap: 6 }}>
+          <h2 className="card-title" style={{ margin: 0 }}>سجل العمليات والحوالات</h2>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {(
               [
                 ['today', 'اليوم'],
                 ['all', 'الشهر كامل'],
+                ['incomes', `حوالات واردة (${data?.incomes?.length || 0})`],
                 ['unnecessary', 'ما لها داعي'],
               ] as const
             ).map(([k, lbl]) => (
@@ -1432,7 +1462,35 @@ export const BudgetPage: React.FC = () => {
           </div>
         </div>
 
-        {filteredExpenses.length === 0 ? (
+        {expFilter === 'incomes' ? (
+          (data?.incomes || []).length === 0 ? (
+            <div className="muted" style={{ textAlign: 'center', padding: '16px 8px', fontSize: '0.84rem' }}>
+              لا توجد حوالات واردة مسجلة هذا الشهر بعد — أول ما توصلك حوالة على برق أو الأهلي تُضاف تلقائيًا لرصيد المحفظة!
+            </div>
+          ) : (
+            <div className="list-group">
+              {(data?.incomes || []).map((inc) => (
+                <div key={inc.id} className="list-row">
+                  <div className="col" style={{ gap: 3, flex: 1, minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <ArrowDownLeft size={15} color="#34d399" />
+                      <strong className="truncate-1" style={{ fontSize: '0.9rem' }}>{inc.title}</strong>
+                    </div>
+                    <div className="row muted" style={{ gap: 8, fontSize: '0.73rem' }}>
+                      <span>{inc.walletName || 'المحفظة'}</span>
+                      <span>·</span>
+                      <span>{inc.dateIso}</span>
+                      <span style={{ color: '#34d399', fontWeight: 700 }}>حوالة واردة</span>
+                    </div>
+                  </div>
+                  <span className="tabular-nums" style={{ fontWeight: 800, color: '#34d399', flexShrink: 0 }}>
+                    +{fmtMoney(inc.amount, currency)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )
+        ) : filteredExpenses.length === 0 ? (
           <div className="muted" style={{ textAlign: 'center', padding: '16px 8px', fontSize: '0.84rem' }}>
             {expFilter === 'today'
               ? 'ما صرفت شيء اليوم! ميزانية اليوم كاملة بتتراكم معك لبكرة.'

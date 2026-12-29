@@ -1,10 +1,12 @@
 import { round2, type ExpenseNecessity } from './budget.js';
 
 export type PaymentIngestSource = 'apple_pay' | 'bank_sms' | 'shortcut' | 'paste';
+export type PaymentDirection = 'expense' | 'transfer_out' | 'transfer_in';
 
 export interface ParsedPaymentResult {
   accepted: boolean;
   ignoreReason?: string;
+  direction: PaymentDirection;
   amount: number;
   currency: string;
   merchant: string;
@@ -49,11 +51,14 @@ const IGNORE_OTP_RE =
 const IGNORE_DECLINED_RE =
   /(?:عملية\s*مرفوضة|تم\s*رفض|رصيد\s*غير\s*كاف|فشل\s*العملية|غير\s*مكتملة|ملغاة|declined|insufficient\s*funds|rejected|failed\s*transaction|reversed|refunded|تم\s*استرجاع|استرداد)/i;
 
-const IGNORE_INCOME_RE =
-  /(?:تم\s*إيداع|ايداع\s*مبلغ|تم\s*استلام|حوالة\s*واردة|راتب\s*شهري|إيداع\s*راتب|تم\s*إضافة\s*مبلغ|credited\s*to\s*your|salary\s*credited|incoming\s*transfer|deposit\s*of)/i;
+const TRANSFER_IN_RE =
+  /(?:حوالة\s*واردة|تحويل\s*وارد|تم\s*استلام|استلمت\s*حوالة|وصلتك\s*حوالة|تم\s*إيداع|ايداع\s*مبلغ|تم\s*إضافة\s*مبلغ|أضيف\s*لحسابك|اضيف\s*لحسابك|إلى\s*حسابك|الى\s*حسابك|incoming\s*transfer|received\s*(?:a\s*)?(?:transfer|payment|sar|amount)|credited\s*to\s*your|salary\s*credited|deposit\s*of)/i;
+
+const TRANSFER_OUT_RE =
+  /(?:حوالة\s*صادرة|تحويل\s*صادر|تم\s*تحويل|حوّلت|حولت|تم\s*إرسال\s*حوالة|ارسال\s*حوالة|حوالة\s*محلية|حوالة\s*سريعة|outgoing\s*transfer|transfer\s*to|transferred\s*(?:sar|to|\d)|sent\s*(?:sar|to|\d))/i;
 
 const EXPENSE_SIGNAL_RE =
-  /(?:شراء|خصم|تم\s*خصم|سحب|دفع|سداد|حوالة\s*صادرة|نقاط\s*البيع|مدى|apple\s*pay|purchase|pos|debited|paid|payment|spent|charged|withdrawn)/i;
+  /(?:شراء|خصم|تم\s*خصم|سحب|دفع|سداد|نقاط\s*البيع|مدى|apple\s*pay|purchase|pos|debited|paid|payment|spent|charged|withdrawn)/i;
 
 const CATEGORY_RULES: Array<{ re: RegExp; category: string; necessity: ExpenseNecessity }> = [
   {
@@ -115,24 +120,24 @@ function detectWalletHint(text: string, sender = '', cardName = ''): { walletHin
   let cardLast4: string | null = null;
   const cardMatch =
     combined.match(/(?:بطاقة|بطاقه|البطاقة|حساب|card|by|ending|نهاية|تنتهي\s*بـ?)[\s:*-]*(?:x+|\*+)?(\d{4})\b/i) ||
-    combined.match(/(?:\*{2,}|x{2,})(\d{4})\b/i) ||
+    combined.match(/(?:\*+|x{2,})(\d{4})\b/i) ||
     (cardName ? normalizeDigits(cardName).match(/\b(\d{4})\b/) : null);
   if (cardMatch && !/^20[23]\d$/.test(cardMatch[1])) {
     cardLast4 = cardMatch[1];
   }
 
-  // Detect specific wallet / bank brand
+  // Detect specific wallet / bank brand (prioritizing Barq & SNB AlAhli)
   const brandRules: Array<[RegExp, string]> = [
+    [/\bbarq\b|barqapp|برق|محفظة\s*برق|بطاقة\s*برق/i, 'برق'],
+    [/البنك\s*الأهلي|البنك\s*الاهلي|الأهلي|الاهلي|alahli|alahlibank|\bsnb\b|snb-ksa|ncb/i, 'البنك الأهلي'],
     [/stc\s*pay|اس\s*تي\s*سي\s*باي/i, 'STC Pay'],
     [/urpay|يور\s*باي/i, 'Urpay'],
-    [/barq|برق/i, 'Barq'],
     [/tiqmo|تيكمو/i, 'Tiqmo'],
     [/d360/i, 'D360'],
     [/tamara|تمارا/i, 'تمارا'],
     [/tabby|تابي/i, 'تابي'],
     [/apple\s*pay|أبل\s*باي|ابل\s*باي/i, 'Apple Pay'],
     [/الراجحي|alrajhi|rajhi/i, 'الراجحي'],
-    [/الأهلي|الاهلي|alahli|\bsnb\b/i, 'الأهلي'],
     [/الإنماء|الانماء|alinma/i, 'الإنماء'],
     [/الرياض|riyad/i, 'الرياض'],
     [/الأول|الاول|\bsab\b|\bsabb\b/i, 'الأول'],
@@ -189,8 +194,8 @@ function extractMerchantFromText(text: string): string {
   const norm = normalizeDigits(text).replace(/\r/g, '\n');
 
   const merchantPatterns = [
-    /(?:لدى|التاجر|الجهة|المتجر|اسم\s*التاجر|من\s*متجر)\s*[:：]?\s*([^\n،,;|]+?)(?=\s+(?:بتاريخ|في\s*\d|ببطاقة|بطاقة|الرصيد|الباقي|متبقي|المبلغ|مبلغ|عبر|بواسطة|تاريخ|الساعة|SAR|ر\.س)|$|\n)/i,
-    /(?:في)\s*[:：]?\s*([^\n،,;|]{2,45}?)(?=\s+(?:بتاريخ|بمبلغ|مبلغ|ببطاقة|بطاقة|الرصيد|عبر|الساعة|\d{2}[:/]\d{2}|SAR|ر\.س)|$|\n)/i,
+    /(?:لدى|التاجر|الجهة|المتجر|اسم\s*التاجر|من\s*متجر)\s*[:：]?\s*([^\n،,;|]+?)(?=\s+(?:بتاريخ|في\s*\d|ببطاقة|بطاقة|الرصيد|الباقي|متبقي|المبلغ|مبلغ|عبر|بواسطة|من\s*محفظة|من\s*بطاقة|تاريخ|الساعة|SAR|ر\.س)|$|\n)/i,
+    /(?:في)\s*[:：]?\s*([^\n،,;|]{2,45}?)(?=\s+(?:بتاريخ|بمبلغ|مبلغ|ببطاقة|بطاقة|الرصيد|عبر|بواسطة|من\s*محفظة|من\s*بطاقة|الساعة|\d{2}[:/]\d{2}|SAR|ر\.س)|$|\n)/i,
     /(?:^|[\n\s])(?:at|merchant|to|pos\s*at)\s*[:：]?\s*([^\n,;|]+?)(?=\s+(?:via|using|through|with|on|date|bal|balance|card|by|sar|amount|\d{4}-\d{2}|\d{2}\/\d{2})|$|\n)/i,
   ];
 
@@ -210,15 +215,46 @@ function extractMerchantFromText(text: string): string {
   return 'عملية دفع تلقائية';
 }
 
-export function buildPaymentFingerprint(amount: number, merchant: string, nowMs = Date.now()): string {
-  // 3-minute rolling bucket so Apple Pay + Bank SMS for the exact same purchase share a fingerprint!
+function extractTransferParty(text: string, direction: 'transfer_in' | 'transfer_out'): string {
+  const norm = normalizeDigits(text).replace(/\r/g, '\n');
+  const patterns =
+    direction === 'transfer_in'
+      ? [
+          /(?:من\s*(?:حساب|محفظة)?|المرسل|from)\s*[:：]?\s*([^\n،,;|]+?)(?=\s+(?:إلى|الى|في|بتاريخ|بمبلغ|مبلغ|الرصيد|عبر|الساعة|SAR|ر\.س|on|at|to)|$|\n)/i,
+        ]
+      : [
+          /(?:إلى|الى|المستفيد|لـ|to)\s*[:：]?\s*([^\n،,;|]+?)(?=\s+(?:من|في|بتاريخ|بمبلغ|مبلغ|الرصيد|عبر|بواسطة|الساعة|SAR|ر\.س|on|from|via)|$|\n)/i,
+        ];
+  for (const re of patterns) {
+    const m = norm.match(re);
+    if (m && m[1]) {
+      const cleaned = m[1]
+        .replace(/^(?:حساب|محفظة|بنك|بطاقة)\s+/i, '')
+        .replace(/[\s:؛،,.-]+$/g, '')
+        .trim();
+      if (cleaned.length >= 2 && !/^(?:حسابك|محفظتك|برق|الأهلي|الاهلي)$/i.test(cleaned)) {
+        return cleaned.slice(0, 64);
+      }
+    }
+  }
+  return direction === 'transfer_in' ? 'حوالة واردة' : 'حوالة صادرة';
+}
+
+export function buildPaymentFingerprint(
+  amount: number,
+  merchant: string,
+  nowMs = Date.now(),
+  direction: PaymentDirection = 'expense'
+): string {
+  // 3-minute rolling bucket so Apple Pay + Bank SMS for the exact same purchase share a fingerprint,
+  // while outgoing transfer_out and incoming transfer_in remain distinct!
   const bucket = Math.floor(nowMs / (3 * 60 * 1000));
   const cleanMerch = merchant
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670]/g, '')
     .replace(/[^a-z0-9\u0621-\u064A]/g, '')
     .slice(0, 18);
-  return `${round2(amount).toFixed(2)}|${cleanMerch || 'pay'}|${bucket}`;
+  return `${direction}|${round2(amount).toFixed(2)}|${cleanMerch || 'pay'}|${bucket}`;
 }
 
 export function parsePaymentPayload(
@@ -248,6 +284,7 @@ export function parsePaymentPayload(
     const { category, necessity } = classifyMerchant(structuredMerchant, input.rawText || '');
     return {
       accepted: true,
+      direction: 'expense',
       amount: structuredAmount,
       currency: input.currency?.trim() || 'ر.س',
       merchant: structuredMerchant.slice(0, 80),
@@ -256,7 +293,7 @@ export function parsePaymentPayload(
       walletHint: walletHint || 'Apple Pay',
       cardLast4,
       source: input.source || 'apple_pay',
-      fingerprint: buildPaymentFingerprint(structuredAmount, structuredMerchant, nowMs),
+      fingerprint: buildPaymentFingerprint(structuredAmount, structuredMerchant, nowMs, 'expense'),
     };
   }
 
@@ -266,6 +303,7 @@ export function parsePaymentPayload(
     return {
       accepted: false,
       ignoreReason: 'لا يوجد نص أو مبلغ للتحليل',
+      direction: 'expense',
       amount: 0,
       currency: 'ر.س',
       merchant: '',
@@ -282,6 +320,7 @@ export function parsePaymentPayload(
     return {
       accepted: false,
       ignoreReason: 'رسالة رمز تحقق (OTP) — تم تجاهلها تلقائيًا',
+      direction: 'expense',
       amount: 0,
       currency: 'ر.س',
       merchant: '',
@@ -298,22 +337,7 @@ export function parsePaymentPayload(
     return {
       accepted: false,
       ignoreReason: 'عملية مرفوضة أو مستردة — لم تُخصم من ميزانيتك',
-      amount: 0,
-      currency: 'ر.س',
-      merchant: '',
-      category: 'عام',
-      necessity: 'optional',
-      walletHint: null,
-      cardLast4: null,
-      source,
-      fingerprint: '',
-    };
-  }
-
-  if (IGNORE_INCOME_RE.test(rawText) && !EXPENSE_SIGNAL_RE.test(rawText)) {
-    return {
-      accepted: false,
-      ignoreReason: 'عملية إيداع/دخل وليست مصروفًا — تم تجاهلها من الخصم اليومي',
+      direction: 'expense',
       amount: 0,
       currency: 'ر.س',
       merchant: '',
@@ -331,6 +355,7 @@ export function parsePaymentPayload(
     return {
       accepted: false,
       ignoreReason: 'لم يُعثر على مبلغ مالي واضح في الرسالة',
+      direction: 'expense',
       amount: 0,
       currency: 'ر.س',
       merchant: '',
@@ -343,12 +368,58 @@ export function parsePaymentPayload(
     };
   }
 
-  const merchant = structuredMerchant || extractMerchantFromText(rawText);
   const { walletHint, cardLast4 } = detectWalletHint(rawText, input.sender || '', input.cardName || '');
+
+  // Detect direction: Incoming Transfer vs Outgoing Transfer vs Purchase Expense
+  let direction: PaymentDirection = 'expense';
+  if (TRANSFER_IN_RE.test(rawText) && !TRANSFER_OUT_RE.test(rawText) && !EXPENSE_SIGNAL_RE.test(rawText)) {
+    direction = 'transfer_in';
+  } else if (TRANSFER_OUT_RE.test(rawText) && !/(?:شراء|نقاط\s*البيع|pos|purchase)/i.test(rawText)) {
+    direction = 'transfer_out';
+  }
+
+  if (direction === 'transfer_in') {
+    const party = structuredMerchant || extractTransferParty(rawText, 'transfer_in');
+    const title = party === 'حوالة واردة' ? party : `حوالة واردة من ${party}`;
+    return {
+      accepted: true,
+      direction: 'transfer_in',
+      amount: amt.amount,
+      currency: input.currency?.trim() || amt.currency,
+      merchant: title,
+      category: 'حوالة واردة',
+      necessity: 'essential',
+      walletHint,
+      cardLast4,
+      source,
+      fingerprint: buildPaymentFingerprint(amt.amount, title, nowMs, 'transfer_in'),
+    };
+  }
+
+  if (direction === 'transfer_out') {
+    const party = structuredMerchant || extractTransferParty(rawText, 'transfer_out');
+    const title = party === 'حوالة صادرة' ? party : `حوالة إلى ${party}`;
+    return {
+      accepted: true,
+      direction: 'transfer_out',
+      amount: amt.amount,
+      currency: input.currency?.trim() || amt.currency,
+      merchant: title,
+      category: 'حوالة صادرة',
+      necessity: 'optional',
+      walletHint,
+      cardLast4,
+      source,
+      fingerprint: buildPaymentFingerprint(amt.amount, title, nowMs, 'transfer_out'),
+    };
+  }
+
+  const merchant = structuredMerchant || extractMerchantFromText(rawText);
   const { category, necessity } = classifyMerchant(merchant, rawText);
 
   return {
     accepted: true,
+    direction: 'expense',
     amount: amt.amount,
     currency: input.currency?.trim() || amt.currency,
     merchant,
@@ -357,7 +428,7 @@ export function parsePaymentPayload(
     walletHint,
     cardLast4,
     source,
-    fingerprint: buildPaymentFingerprint(amt.amount, merchant, nowMs),
+    fingerprint: buildPaymentFingerprint(amt.amount, merchant, nowMs, 'expense'),
   };
 }
 
@@ -404,6 +475,31 @@ export function formatBudgetDeductionNotice(params: {
   }
 
   const body = `${params.merchant}${walletPart} · ${remainingClause} · ميزانية بكرة: ${tomStr} ${cur}`;
+  return {
+    title,
+    body,
+    fullText: `${title}\n${body}`,
+  };
+}
+
+export function formatBudgetIncomingTransferNotice(params: {
+  amount: number;
+  title: string;
+  walletName?: string | null;
+  newWalletBalance?: number | null;
+  todayRemaining: number;
+  currency?: string;
+}): BudgetDeductionNotice {
+  const cur = params.currency || 'ر.س';
+  const amtStr = fmtSignedAmount(params.amount);
+  const walletLabel = params.walletName || 'المحفظة';
+  const balPart =
+    typeof params.newWalletBalance === 'number'
+      ? ` · رصيد ${walletLabel}: ${fmtSignedAmount(params.newWalletBalance)} ${cur}`
+      : '';
+  const remPart = ` · باقي لك اليوم: ${fmtSignedAmount(params.todayRemaining)} ${cur}`;
+  const title = `جسر · وصلتك حوالة واردة +${amtStr} ${cur}`;
+  const body = `${params.title} ← أُضيفت إلى ${walletLabel}${balPart}${remPart}`;
   return {
     title,
     body,

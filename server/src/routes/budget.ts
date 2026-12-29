@@ -6,6 +6,7 @@ import {
   analyzeUnnecessarySpendLocal,
   computeSmartBudgetSummary,
   formatBudgetDeductionNotice,
+  formatBudgetIncomingTransferNotice,
   parsePaymentPayload,
   round2,
   type BudgetConfigDto,
@@ -80,10 +81,8 @@ interface RawExpenseRow {
 }
 
 const DEFAULT_WALLETS: Array<{ name: string; kind: WalletKind; color: string; icon: string; isDefault: boolean }> = [
-  { name: 'الحساب البنكي', kind: 'bank', color: '#0ea5e9', icon: 'landmark', isDefault: true },
-  { name: 'STC Pay', kind: 'digital', color: '#8b5cf6', icon: 'smartphone', isDefault: false },
-  { name: 'Apple Pay / مدى', kind: 'card', color: '#10b981', icon: 'credit-card', isDefault: false },
-  { name: 'الكاش', kind: 'cash', color: '#f59e0b', icon: 'banknote', isDefault: false },
+  { name: 'البنك الأهلي (SNB)', kind: 'bank', color: '#059669', icon: 'landmark', isDefault: true },
+  { name: 'برق (Barq)', kind: 'digital', color: '#0ea5e9', icon: 'smartphone', isDefault: false },
 ];
 
 export function ensureDefaultBudgetData(db: Db, accountId: string, nowIso = new Date().toISOString()) {
@@ -117,6 +116,16 @@ export function getBudgetOverviewForAccount(
   wallets: BudgetWalletDto[];
   obligations: BudgetObligationDto[];
   expenses: BudgetExpenseDto[];
+  incomes: Array<{
+    id: string;
+    walletId: string | null;
+    walletName: string | null;
+    title: string;
+    amount: number;
+    dateIso: string;
+    notes: string;
+    createdAt: string;
+  }>;
 } {
   ensureDefaultBudgetData(db, accountId, now.toISOString());
 
@@ -191,11 +200,53 @@ export function getBudgetOverviewForAccount(
     (e) => e.dateIso >= summary.cycleStartIso && e.dateIso <= summary.cycleEndIso
   );
 
+  let incomes: Array<{
+    id: string;
+    walletId: string | null;
+    walletName: string | null;
+    title: string;
+    amount: number;
+    dateIso: string;
+    notes: string;
+    createdAt: string;
+  }> = [];
+  try {
+    const incRows = db
+      .prepare(
+        `SELECT id, wallet_id, title, amount, date_iso, notes, created_at
+         FROM budget_incomes
+         WHERE account_id = ? AND date_iso >= ? AND date_iso <= ?
+         ORDER BY date_iso DESC, created_at DESC LIMIT 100`
+      )
+      .all(accountId, summary.cycleStartIso, summary.cycleEndIso) as Array<{
+      id: string;
+      wallet_id: string | null;
+      title: string;
+      amount: number;
+      date_iso: string;
+      notes: string;
+      created_at: string;
+    }>;
+    incomes = incRows.map((r) => ({
+      id: r.id,
+      walletId: r.wallet_id,
+      walletName: r.wallet_id ? walletNameMap.get(r.wallet_id) || null : null,
+      title: r.title,
+      amount: round2(r.amount),
+      dateIso: r.date_iso,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+  } catch {
+    incomes = [];
+  }
+
   return {
     summary,
     wallets,
     obligations,
     expenses: cycleExpenses,
+    incomes,
   };
 }
 
@@ -513,12 +564,29 @@ export function registerBudgetRoutes(
       if (byDigits) return { walletId: byDigits.id, walletName: byDigits.name };
     }
 
-    // 2. Brand/wallet name match (e.g. STC Pay, Apple Pay, مدى, الراجحي, Urpay)
+    // 2. Brand/wallet name match with Arabic normalization (matches برق/Barq & البنك الأهلي/SNB/AlAhli accurately!)
     if (walletHint) {
-      const q = walletHint.trim().toLowerCase();
-      const byHint = wallets.find(
-        (w) => w.name.toLowerCase().includes(q) || q.includes(w.name.toLowerCase())
-      );
+      const normAr = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/[أإآ]/g, 'ا')
+          .replace(/ة/g, 'ه')
+          .replace(/ى/g, 'ي')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const q = normAr(walletHint);
+      const byHint = wallets.find((w) => {
+        const wn = normAr(w.name);
+        if (wn.includes(q) || q.includes(wn)) return true;
+        if ((q.includes('برق') || q.includes('barq')) && (wn.includes('برق') || wn.includes('barq'))) return true;
+        if (
+          (q.includes('اهلي') || q.includes('snb') || q.includes('alahli')) &&
+          (wn.includes('اهلي') || wn.includes('snb') || wn.includes('alahli'))
+        ) {
+          return true;
+        }
+        return false;
+      });
       if (byHint) return { walletId: byHint.id, walletName: byHint.name };
     }
 
@@ -632,6 +700,109 @@ export function registerBudgetRoutes(
       };
     }
 
+    // Handle INCOMING TRANSFERS (تحويل وارد لك): adds +amount to matched wallet without deducting daily budget!
+    if (parsed.direction === 'transfer_in') {
+      const fpTag = `[fp:${parsed.fingerprint}]`;
+      const threeMinAgo = new Date(nowDate.getTime() - 3 * 60 * 1000).toISOString();
+      const dupInc = db
+        .prepare(
+          `SELECT id FROM budget_incomes
+           WHERE account_id = ? AND created_at >= ? AND notes LIKE ?
+           LIMIT 1`
+        )
+        .get(accountId, threeMinAgo, `%${fpTag}%`) as { id: string } | undefined;
+
+      if (dupInc) {
+        const overview = getBudgetOverviewForAccount(db, accountId, tz, nowDate);
+        return {
+          ok: true,
+          recorded: false,
+          duplicate: true,
+          ignored: false,
+          direction: 'transfer_in',
+          message: 'تم تسجيل هذه الحوالة الواردة مسبقًا (منع التكرار الذكي)',
+          parsed,
+          matchedWalletName: matchedWallet.walletName,
+          summary: overview.summary,
+        };
+      }
+
+      const incomeId = newId();
+      const nowIso = nowDate.toISOString();
+      const dateIso =
+        DateTime.fromJSDate(nowDate).setZone(tz).toISODate() || nowIso.slice(0, 10);
+      db.prepare(
+        `INSERT INTO budget_incomes (id, account_id, wallet_id, title, amount, source, date_iso, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        incomeId,
+        accountId,
+        matchedWallet.walletId,
+        parsed.merchant,
+        parsed.amount,
+        'transfer_in',
+        dateIso,
+        `حوالة واردة تلقائية · ${fpTag}`,
+        nowIso
+      );
+
+      if (matchedWallet.walletId) {
+        db.prepare(
+          'UPDATE budget_wallets SET balance = ROUND(balance + ?, 2), updated_at = ? WHERE id = ? AND account_id = ?'
+        ).run(parsed.amount, nowIso, matchedWallet.walletId, accountId);
+      }
+
+      const overview = getBudgetOverviewForAccount(db, accountId, tz, nowDate);
+      const updatedWallet = overview.wallets.find((w) => w.id === matchedWallet.walletId);
+      const notice = formatBudgetIncomingTransferNotice({
+        amount: parsed.amount,
+        title: parsed.merchant,
+        walletName: matchedWallet.walletName,
+        newWalletBalance: updatedWallet?.balance ?? null,
+        todayRemaining: overview.summary.todayRemaining,
+        currency: overview.summary.config.currency,
+      });
+
+      hub?.sendToAccountAllDevices(accountId, {
+        type: 'budget.updated',
+        title: parsed.merchant,
+        amount: parsed.amount,
+        walletName: matchedWallet.walletName,
+        todayRemaining: overview.summary.todayRemaining,
+        tomorrowProjectedBudget: overview.summary.tomorrowProjectedBudget,
+        noticeTitle: notice.title,
+        noticeBody: notice.body,
+        source: 'bank_sms',
+      });
+      if (push) {
+        void push
+          .sendToAccountPhones(accountId, {
+            title: notice.title,
+            body: notice.body,
+            url: '/budget',
+            tag: 'jisr-budget-income',
+          })
+          .catch(() => {});
+      }
+      void sendBarkInstantMessage(config, notice.title, notice.body, '/budget').catch(() => {});
+
+      return {
+        ok: true,
+        recorded: true,
+        duplicate: false,
+        ignored: false,
+        direction: 'transfer_in',
+        incomeId,
+        matchedWalletName: matchedWallet.walletName,
+        notification: notice,
+        parsed,
+        summary: overview.summary,
+        wallets: overview.wallets,
+        expenses: overview.expenses,
+        incomes: overview.incomes,
+      };
+    }
+
     // Anti-duplicate check (prevents double deduction if BOTH Apple Pay + Bank SMS fire within 3 minutes,
     // even when the bank formats the merchant name slightly differently than Apple Pay!)
     const fpTag = `[fp:${parsed.fingerprint}]`;
@@ -644,7 +815,7 @@ export function registerBudgetRoutes(
            AND (
              notes LIKE ?
              OR (ABS(amount - ?) < 0.01 AND LOWER(title) = LOWER(?))
-             OR (ABS(amount - ?) < 0.01 AND notes LIKE '%[fp:%')
+             OR (ABS(amount - ?) < 0.01 AND notes LIKE '%[fp:expense|%')
            )
          LIMIT 1`
       )
@@ -666,7 +837,12 @@ export function registerBudgetRoutes(
       };
     }
 
-    const sourceTag = parsed.source === 'apple_pay' ? 'Apple Pay تلقائي' : 'رسالة بنك تلقائية';
+    const sourceTag =
+      parsed.direction === 'transfer_out'
+        ? 'حوالة صادرة تلقائية'
+        : parsed.source === 'apple_pay'
+          ? 'Apple Pay تلقائي'
+          : 'رسالة بنك تلقائية';
     const noteParts = [
       sourceTag,
       parsed.cardLast4 ? `بطاقة ${parsed.cardLast4}` : '',
