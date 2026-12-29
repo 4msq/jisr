@@ -19,6 +19,26 @@ export const GlobalAlertToast: React.FC = () => {
         if (dismissTimer) window.clearTimeout(dismissTimer);
         const holdMs = msg.alert.imageUrl || msg.alert.suggestedAction ? 16_000 : 9000;
         dismissTimer = window.setTimeout(() => setAlert(null), holdMs);
+      } else if (msg.type === 'budget.updated') {
+        const sev = msg.todayRemaining < 0 ? 'critical' : msg.todayRemaining === 0 ? 'warning' : 'info';
+        setAlert({
+          id: `budget-${Date.now()}`,
+          accountId: '',
+          desktopId: '',
+          desktopName: 'ميزانية جسر',
+          kind: 'custom',
+          severity: sev,
+          title: msg.noticeTitle || `جسر · تم خصم ${msg.amount} ر.س من الميزانية اليومية`,
+          body:
+            msg.noticeBody ||
+            `${msg.title} · باقي لك اليوم: ${msg.todayRemaining} ر.س · ميزانية بكرة: ${msg.tomorrowProjectedBudget} ر.س`,
+          readAt: null,
+          createdAt: new Date().toISOString(),
+        });
+        setActionDoneMsg(null);
+        setActing(false);
+        if (dismissTimer) window.clearTimeout(dismissTimer);
+        dismissTimer = window.setTimeout(() => setAlert(null), 9000);
       }
     });
     return () => {

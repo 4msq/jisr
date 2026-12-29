@@ -898,8 +898,21 @@ export function registerLiveProxy(
         }
       });
 
+      const clientKeepAlive = setInterval(() => {
+        if (closed) return;
+        try {
+          if (clientSocket.readyState === 1) {
+            clientSocket.ping();
+          }
+        } catch {
+          // ignore
+        }
+      }, 20_000);
+      clientKeepAlive.unref?.();
+
       clientSocket.on('close', () => {
         closed = true;
+        clearInterval(clientKeepAlive);
         clearTimeout(authTimer);
         clearPendingConfirms(false);
         closeUpstream();
@@ -907,6 +920,7 @@ export function registerLiveProxy(
 
       clientSocket.on('error', () => {
         closed = true;
+        clearInterval(clientKeepAlive);
         clearTimeout(authTimer);
         clearPendingConfirms(false);
         closeUpstream();

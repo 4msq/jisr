@@ -25,6 +25,7 @@ export interface DesktopHudLayout {
 
 export interface LocalPairingRecord {
   pairingId: string;
+  accountId?: string;
   phoneId: string;
   phoneName: string;
   phonePublicKey: string;
@@ -159,7 +160,13 @@ export class DesktopStateStore {
   }
 
   getServerUrl(): string {
-    return process.env.JISR_SERVER_URL || this.data.serverUrl;
+    const saved = (this.data.serverUrl || '').trim();
+    // If the user explicitly saved a permanent Cloud Server URL (non-loopback),
+    // ALWAYS keep connecting to it even when local launchers pass JISR_SERVER_URL=127.0.0.1!
+    if (saved && /^https?:\/\//i.test(saved) && !/\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(saved)) {
+      return saved;
+    }
+    return process.env.JISR_SERVER_URL || saved || 'http://127.0.0.1:3456';
   }
 
   setServerUrl(url: string) {

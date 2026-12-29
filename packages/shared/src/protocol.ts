@@ -578,6 +578,17 @@ export type WsServerMessage =
   | { type: 'guard.updated'; settings: GuardSettingsDto }
   | { type: 'pc.command'; reqId: string; phoneId: string; phoneName: string; cmd: PcQuickCommand }
   | { type: 'pc.command.result'; reqId: string; desktopId: string; ok: boolean; data?: Record<string, unknown>; error?: string }
+  | {
+      type: 'budget.updated';
+      title: string;
+      amount: number;
+      walletName: string | null;
+      todayRemaining: number;
+      tomorrowProjectedBudget: number;
+      noticeTitle?: string;
+      noticeBody?: string;
+      source: 'apple_pay' | 'bank_sms' | 'manual';
+    }
   | { type: 'error'; error: string };
 
 // Tasks & Sync

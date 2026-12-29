@@ -48,6 +48,8 @@ export function cancelPendingRingPulses(callId?: string): number {
 
 export function getFreeCallSettings(config?: ServerConfig): FreeCallSettings {
   const defaultUrl = (config?.tailscaleUrl || config?.lanUrl || config?.publicUrl || '').replace(/\/+$/, '');
+  const envBark = String(process.env.BARK_KEY || '').trim();
+  const envTg = normalizeTelegramUsername(String(process.env.TELEGRAM_USERNAME || ''));
   if (process.env.VITEST === 'true') {
     return { ...DEFAULT_SETTINGS, preferredAppUrl: defaultUrl };
   }
@@ -55,8 +57,8 @@ export function getFreeCallSettings(config?: ServerConfig): FreeCallSettings {
     if (fs.existsSync(FREE_CALL_SETTINGS_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(FREE_CALL_SETTINGS_PATH, 'utf8')) as Partial<FreeCallSettings>;
       return {
-        telegramUsername: normalizeTelegramUsername(parsed.telegramUsername || ''),
-        barkKey: String(parsed.barkKey || '').trim(),
+        telegramUsername: normalizeTelegramUsername(parsed.telegramUsername || '') || envTg,
+        barkKey: String(parsed.barkKey || '').trim() || envBark,
         enableForReminders: parsed.enableForReminders !== false,
         enableForAlerts: parsed.enableForAlerts !== false,
         preferredAppUrl: String(parsed.preferredAppUrl || defaultUrl).trim().replace(/\/+$/, ''),
@@ -67,7 +69,12 @@ export function getFreeCallSettings(config?: ServerConfig): FreeCallSettings {
   } catch {
     // ignore corrupt file
   }
-  return { ...DEFAULT_SETTINGS, preferredAppUrl: defaultUrl };
+  return {
+    ...DEFAULT_SETTINGS,
+    telegramUsername: envTg,
+    barkKey: envBark,
+    preferredAppUrl: defaultUrl,
+  };
 }
 
 export function normalizeTelegramUsername(raw: string): string {
@@ -191,6 +198,48 @@ async function sendBarkCriticalRing(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Bark network error' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function sendBarkInstantMessage(
+  config: ServerConfig,
+  title: string,
+  body: string,
+  targetPath = '/budget'
+): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+  if (process.env.VITEST === 'true') return { ok: true, skipped: true };
+  const settings = getFreeCallSettings(config);
+  if (!settings.barkKey) return { ok: false, skipped: true };
+  const parsed = normalizeBarkEndpoint(settings.barkKey);
+  if (!parsed.endpoint) return { ok: false, error: parsed.error };
+
+  const baseUrl = (settings.preferredAppUrl || config.tailscaleUrl || config.publicUrl || '').replace(/\/+$/, '');
+  const openUrl = baseUrl ? `${baseUrl}${targetPath}` : undefined;
+  const iconUrl = baseUrl ? `${baseUrl}/icon-192.png` : undefined;
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 7000);
+  try {
+    const res = await fetch(parsed.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      signal: ac.signal,
+      body: JSON.stringify({
+        title,
+        body,
+        level: 'timeSensitive',
+        group: 'ميزانية جسر',
+        isArchive: '1',
+        ...(openUrl ? { url: openUrl } : {}),
+        ...(iconUrl ? { icon: iconUrl } : {}),
+      }),
+    });
+    if (!res.ok) return { ok: false, error: `Bark HTTP ${res.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Bark error' };
   } finally {
     clearTimeout(timer);
   }

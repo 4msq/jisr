@@ -19,6 +19,7 @@ export const SUB_ROUTES: RouteMeta[] = [
   { path: '/phone-setup', title: 'تذكيرات الاتصال' },
   { path: '/calls', title: 'سجل المكالمات' },
   { path: '/sadu', title: 'لوحة سدو' },
+  { path: '/budget', title: 'الميزانية اليومية' },
 ];
 
 export const TAB_ORDER: Record<string, number> = {

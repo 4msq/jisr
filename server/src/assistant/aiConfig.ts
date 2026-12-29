@@ -257,19 +257,19 @@ export async function discoverGeminiModels(
     .map((m) => stripModelsPrefix(m.name));
 
   const textModels = rankByPreference(rawText, [
-    'gemini-4-neon',
-    'gemini-3.5-flash',
-    'gemini-4-hydrogen',
     'gemini-3.5-flash-lite',
     'gemini-flash-lite-latest',
+    'gemini-3.5-flash',
+    'gemini-4-hydrogen',
     'gemini-3.1-flash-lite',
     'gemini-3.1-flash-lite-preview',
     'gemini-3.7-flash',
     'gemini-3.6-flash',
+    'gemini-3.8-flash',
     'gemini-3.1-pro-preview',
     'gemini-pro-latest',
-    'gemini-3.8-flash',
     'gemini-flash-latest',
+    'gemini-4-neon',
   ]);
 
   const liveModels = rankByPreference(rawLive, [
@@ -319,7 +319,7 @@ export async function resolveTextModels(config: ServerConfig): Promise<string[]>
   } catch {
     // fallback defaults
   }
-  return ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.1-pro-preview', 'gemini-3.5-flash-lite'];
+  return ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.1-pro-preview'];
 }
 
 export async function resolveTextModelsForIntent(
@@ -334,15 +334,17 @@ export async function resolveTextModelsForIntent(
     const rest = all.filter((m) => m.includes('lite'));
     ranked = [...pros, ...fullFlash, ...rest];
   } else if (tier === 'fast') {
-    const fastFlash = all.filter((m) => m.includes('flash') && !m.includes('pro'));
-    const rest = all.filter((m) => !fastFlash.includes(m));
-    ranked = [...fastFlash, ...rest];
+    const fastLite = all.filter((m) => m.includes('lite'));
+    const fastFlash = all.filter((m) => m.includes('flash') && !m.includes('pro') && !m.includes('lite'));
+    const rest = all.filter((m) => !fastLite.includes(m) && !fastFlash.includes(m));
+    ranked = [...fastLite, ...fastFlash, ...rest];
   } else {
-    // 'smart': full flash first, then pro, then lite last
+    // 'smart': full flash first, then fast flash-lite fallback (instant recovery on 503), then pro
     const fullFlash = all.filter((m) => m.includes('flash') && !m.includes('lite'));
-    const pros = all.filter((m) => m.includes('pro') && !fullFlash.includes(m));
-    const rest = all.filter((m) => !fullFlash.includes(m) && !pros.includes(m));
-    ranked = [...fullFlash, ...pros, ...rest];
+    const liteFlash = all.filter((m) => m.includes('flash') && m.includes('lite'));
+    const pros = all.filter((m) => m.includes('pro') && !fullFlash.includes(m) && !liteFlash.includes(m));
+    const rest = all.filter((m) => !fullFlash.includes(m) && !liteFlash.includes(m) && !pros.includes(m));
+    ranked = [...fullFlash, ...liteFlash, ...pros, ...rest];
   }
   if (process.env.VITEST !== 'true') {
     const preferred = readSettingsFile().preferredTextModel?.trim();

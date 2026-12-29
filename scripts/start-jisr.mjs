@@ -11,6 +11,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 
 const args = new Set(process.argv.slice(2));
 const useLanOnly = args.has('--lan');
+const forceTunnel = args.has('--tunnel');
 const verifyOnly = args.has('--verify-only');
 const serverOnly = args.has('--server-only');
 const startBackground = args.has('--background') || args.has('--hidden');
@@ -268,22 +269,31 @@ async function main() {
     } else {
       lanUrl = `https://${detectedLanIp}:${lanHttpsPort}`;
       tailscaleUrl = detectedTailscaleIp ? `https://${detectedTailscaleIp}:${lanHttpsPort}` : '';
-      try {
-        console.log('جارٍ إنشاء نفق HTTPS آمن عبر Cloudflare Tunnel (HTTP/2)...');
-        const tun = await startCloudflareTunnel();
-        publicUrl = tun.url;
-        localServerBase = `http://127.0.0.1:${port}`;
-        console.log(`رابط الجوال (واي فاي و5G): ${publicUrl}`);
-        console.log(`رابط Wi-Fi المباشر الدائم: ${lanUrl}`);
-        if (tailscaleUrl) {
-          console.log(`رابط Tailscale الدائم: ${tailscaleUrl}`);
-        }
-      } catch (err) {
-        // Keep HTTP on 3456 (for desktop & plain mobileconfig download) and PERMANENT HTTPS on 3457!
+      // Prefer permanent Tailscale URL over volatile trycloudflare.com quick tunnels unless --tunnel is explicitly requested
+      if (tailscaleUrl && !forceTunnel) {
         selfSigned = false;
-        publicUrl = lanUrl;
+        publicUrl = tailscaleUrl;
         localServerBase = `http://127.0.0.1:${port}`;
-        console.warn(`تعذر النفق (${err instanceof Error ? err.message : 'err'}) — الاستمرار على الرابط الدائم: ${lanUrl}`);
+        console.log(`رابط Tailscale الدائم (ثابت بدون انقطاع): ${tailscaleUrl}`);
+        console.log(`رابط Wi-Fi المباشر الدائم: ${lanUrl}`);
+      } else {
+        try {
+          console.log('جارٍ إنشاء نفق HTTPS آمن عبر Cloudflare Tunnel (HTTP/2)...');
+          const tun = await startCloudflareTunnel();
+          publicUrl = tun.url;
+          localServerBase = `http://127.0.0.1:${port}`;
+          console.log(`رابط الجوال (واي فاي و5G): ${publicUrl}`);
+          console.log(`رابط Wi-Fi المباشر الدائم: ${lanUrl}`);
+          if (tailscaleUrl) {
+            console.log(`رابط Tailscale الدائم: ${tailscaleUrl}`);
+          }
+        } catch (err) {
+          // Keep HTTP on 3456 (for desktop & plain mobileconfig download) and PERMANENT HTTPS on 3457!
+          selfSigned = false;
+          publicUrl = tailscaleUrl || lanUrl;
+          localServerBase = `http://127.0.0.1:${port}`;
+          console.warn(`تعذر النفق (${err instanceof Error ? err.message : 'err'}) — الاستمرار على الرابط الدائم: ${publicUrl}`);
+        }
       }
     }
 

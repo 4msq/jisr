@@ -8,6 +8,7 @@ import type { PushService } from '../push.js';
 interface ConnectedClient {
   socket: WebSocket;
   device: AuthenticatedDevice;
+  isAlive: boolean;
 }
 
 export class WsHub {
@@ -20,9 +21,12 @@ export class WsHub {
     string,
     { resolve: (res: { ok: boolean; data?: Record<string, unknown>; error?: string }) => void; timer: NodeJS.Timeout }
   >();
+  private disconnectGraceTimers = new Map<string, NodeJS.Timeout>();
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   private connectListeners = new Set<(dev: AuthenticatedDevice) => void>();
   private disconnectListeners = new Set<(dev: AuthenticatedDevice) => void>();
   private closed = false;
+  private disconnectGraceMs: number;
 
   public onDeviceConnect(cb: (dev: AuthenticatedDevice) => void): () => void {
     this.connectListeners.add(cb);
@@ -37,11 +41,50 @@ export class WsHub {
   constructor(
     private db: Db,
     private now: () => Date = () => new Date(),
-    private push?: PushService
-  ) {}
+    private push?: PushService,
+    opts?: { disconnectGraceMs?: number }
+  ) {
+    this.disconnectGraceMs = opts?.disconnectGraceMs ?? (process.env.VITEST === 'true' ? 0 : 10_000);
+    if (process.env.VITEST !== 'true') {
+      this.heartbeatTimer = setInterval(() => this.sweepDeadSockets(), 25_000);
+      this.heartbeatTimer.unref?.();
+    }
+  }
+
+  private sweepDeadSockets() {
+    if (this.closed) return;
+    for (const set of this.clientsByDevice.values()) {
+      for (const client of Array.from(set)) {
+        if (!client.isAlive) {
+          try {
+            client.socket.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        client.isAlive = false;
+        try {
+          if (client.socket.readyState === 1) {
+            client.socket.ping();
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
 
   dispose() {
     this.closed = true;
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    for (const t of this.disconnectGraceTimers.values()) {
+      clearTimeout(t);
+    }
+    this.disconnectGraceTimers.clear();
     for (const p of this.pendingServerCmds.values()) {
       clearTimeout(p.timer);
       p.resolve({ ok: false, error: 'تم إغلاق الخادم' });
@@ -68,7 +111,16 @@ export class WsHub {
       }
     }, 10_000);
 
+    socket.on('error', () => {
+      // Prevent uncaught ECONNRESET / broken pipe errors from crashing the process
+    });
+
+    socket.on('pong', () => {
+      if (authedClient) authedClient.isAlive = true;
+    });
+
     socket.on('message', (raw) => {
+      if (authedClient) authedClient.isAlive = true;
       let msg: WsClientMessage;
       try {
         msg = JSON.parse(raw.toString()) as WsClientMessage;
@@ -89,7 +141,12 @@ export class WsHub {
           return;
         }
         clearTimeout(authTimer);
-        authedClient = { socket, device: dev };
+        authedClient = { socket, device: dev, isAlive: true };
+        const pendingGrace = this.disconnectGraceTimers.get(dev.deviceId);
+        if (pendingGrace) {
+          clearTimeout(pendingGrace);
+          this.disconnectGraceTimers.delete(dev.deviceId);
+        }
         this.registerClient(authedClient);
         this.send(socket, {
           type: 'auth.ok',
@@ -121,25 +178,42 @@ export class WsHub {
         set.delete(authedClient);
         if (set.size === 0) {
           this.clientsByDevice.delete(dev.deviceId);
-          for (const cb of this.disconnectListeners) {
-            try { cb(dev); } catch { /* ignore */ }
-          }
-          if (dev.kind === 'desktop') {
-            this.updateLastSeen(dev.deviceId);
-            this.broadcastPresenceToPhones(dev.deviceId, false);
-          }
-          // End any sessions involving this disconnected device
-          for (const [sid, sess] of this.activeSessions.entries()) {
-            if (sess.phoneId === dev.deviceId || sess.desktopId === dev.deviceId) {
-              this.endSessionRecord(sid, 'disconnect');
-              const peerId = sess.phoneId === dev.deviceId ? sess.desktopId : sess.phoneId;
-              this.sendToDevice(peerId, {
-                type: 'session.ended',
-                sessionId: sid,
-                reason: 'انقطع اتصال الطرف الآخر',
-              });
-              this.activeSessions.delete(sid);
+          const finalizeDisconnect = () => {
+            this.disconnectGraceTimers.delete(dev.deviceId);
+            if (this.closed) return;
+            // If the device reconnected within the grace window, keep everything intact!
+            const currentSet = this.clientsByDevice.get(dev.deviceId);
+            if (currentSet && currentSet.size > 0) return;
+            for (const cb of this.disconnectListeners) {
+              try { cb(dev); } catch { /* ignore */ }
             }
+            if (dev.kind === 'desktop') {
+              this.updateLastSeen(dev.deviceId);
+              this.broadcastPresenceToPhones(dev.deviceId, false);
+            }
+            // End any sessions involving this disconnected device
+            for (const [sid, sess] of this.activeSessions.entries()) {
+              if (sess.phoneId === dev.deviceId || sess.desktopId === dev.deviceId) {
+                this.endSessionRecord(sid, 'disconnect');
+                const peerId = sess.phoneId === dev.deviceId ? sess.desktopId : sess.phoneId;
+                this.sendToDevice(peerId, {
+                  type: 'session.ended',
+                  sessionId: sid,
+                  reason: 'انقطع اتصال الطرف الآخر',
+                });
+                this.activeSessions.delete(sid);
+              }
+            }
+          };
+
+          if (this.disconnectGraceMs > 0) {
+            const prevTimer = this.disconnectGraceTimers.get(dev.deviceId);
+            if (prevTimer) clearTimeout(prevTimer);
+            const t = setTimeout(finalizeDisconnect, this.disconnectGraceMs);
+            t.unref?.();
+            this.disconnectGraceTimers.set(dev.deviceId, t);
+          } else {
+            finalizeDisconnect();
           }
         }
       }

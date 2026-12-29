@@ -1,0 +1,702 @@
+/* ============================================================================
+   Jisr — Sovereign Spatial Cockpit & Smart Budget Design System (RTL Arabic)
+   Crafted with editorial depth, 3D Three.js canvas integration, tabular finance
+   typography, metallic wallet cards, and buttery tactile motion.
+   ============================================================================ */
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+@keyframes jisrRiseIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes jisrHaloPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45), 0 8px 26px rgba(14, 165, 233, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(56, 189, 248, 0), 0 12px 32px rgba(14, 165, 233, 0.55);
+  }
+}
+
+.jisr-home-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 12px;
+}
+
+.jisr-home-stage > * {
+  animation: jisrRiseIn 420ms var(--spring) both;
+}
+
+.jisr-home-stage > *:nth-child(2) { animation-delay: 45ms; }
+.jisr-home-stage > *:nth-child(3) { animation-delay: 90ms; }
+.jisr-home-stage > *:nth-child(4) { animation-delay: 135ms; }
+.jisr-home-stage > *:nth-child(5) { animation-delay: 180ms; }
+
+/* ============================================================================
+   1. 3D Spatial Command Hero Stage
+   ============================================================================ */
+.spatial-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 30px;
+  padding: 20px 18px 18px;
+  min-height: 256px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  background:
+    radial-gradient(120% 95% at 12% 8%, rgba(56, 189, 248, 0.22) 0%, rgba(14, 165, 233, 0.04) 48%, transparent 72%),
+    radial-gradient(90% 90% at 92% 94%, rgba(245, 196, 81, 0.14) 0%, transparent 58%),
+    linear-gradient(155deg, rgba(11, 18, 38, 0.94) 0%, rgba(5, 9, 22, 0.97) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 24px 60px rgba(0, 0, 0, 0.52),
+    0 0 42px rgba(14, 165, 233, 0.12);
+}
+
+html[data-theme='light'] .spatial-hero {
+  background:
+    radial-gradient(110% 95% at 14% 12%, rgba(56, 189, 248, 0.26) 0%, transparent 55%),
+    radial-gradient(80% 80% at 90% 95%, rgba(245, 158, 11, 0.16) 0%, transparent 55%),
+    linear-gradient(150deg, #0d1936 0%, #15254d 52%, #0c1733 100%);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.spatial-hero-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 95% 85% at 25% 40%, #000 30%, transparent 90%);
+}
+
+.jisr-hero-3d-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+  opacity: 0.95;
+}
+
+.jisr-hero-3d-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.hero-3d-orb-a {
+  position: absolute;
+  inset-inline-end: -20px;
+  top: -30px;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.4), transparent 70%);
+  filter: blur(22px);
+}
+
+.hero-3d-orb-b {
+  position: absolute;
+  inset-inline-start: -30px;
+  bottom: -40px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 196, 81, 0.28), transparent 70%);
+  filter: blur(24px);
+}
+
+.spatial-hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    270deg,
+    rgba(5, 9, 22, 0.84) 0%,
+    rgba(5, 9, 22, 0.52) 48%,
+    rgba(5, 9, 22, 0.12) 100%
+  );
+}
+
+.spatial-hero-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.spatial-hero-content button,
+.spatial-hero-content a {
+  pointer-events: auto;
+}
+
+.spatial-greeting-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(186, 230, 253, 0.9);
+  letter-spacing: 0.01em;
+}
+
+.spatial-hero-title {
+  margin: 0;
+  font-size: 1.62rem;
+  line-height: 1.22;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+}
+
+.spatial-hero-sub {
+  margin: 0;
+  font-size: 0.86rem;
+  color: rgba(219, 234, 254, 0.78);
+  max-width: 26ch;
+}
+
+.spatial-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.btn-spatial-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 58%, #4f46e5 100%);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  animation: jisrHaloPulse 3.4s ease-in-out infinite;
+  transition: transform 180ms var(--spring), filter 180ms ease;
+}
+
+.btn-spatial-voice:active {
+  transform: scale(0.96);
+}
+
+.btn-spatial-glass {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 15px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(18px);
+  color: #f8fafc;
+  font-weight: 600;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: transform 180ms var(--spring), background 180ms ease;
+}
+
+.btn-spatial-glass:active {
+  transform: scale(0.96);
+}
+
+.spatial-telemetry-strip {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.telemetry-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 15px;
+  background: rgba(10, 16, 34, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+  text-align: start;
+  color: #fff;
+  transition: transform 160ms var(--spring), border-color 160ms ease;
+}
+
+.telemetry-pill:active {
+  transform: scale(0.97);
+}
+
+.telemetry-pill-label {
+  font-size: 0.68rem;
+  color: rgba(203, 213, 225, 0.76);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.telemetry-pill-value {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   2. Featured Smart Daily Budget Spotlight Card (Home Cockpit)
+   ============================================================================ */
+.budget-spotlight {
+  position: relative;
+  overflow: hidden;
+  border-radius: 26px;
+  padding: 18px;
+  background:
+    radial-gradient(85% 95% at 0% 0%, rgba(16, 185, 129, 0.18) 0%, transparent 56%),
+    radial-gradient(80% 80% at 100% 100%, rgba(245, 196, 81, 0.14) 0%, transparent 56%),
+    var(--glass-bg);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: var(--glass-specular), var(--shadow);
+  backdrop-filter: var(--glass-blur);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+html[data-theme='light'] .budget-spotlight {
+  border-color: rgba(16, 185, 129, 0.34);
+  background:
+    radial-gradient(85% 95% at 0% 0%, rgba(16, 185, 129, 0.13) 0%, transparent 56%),
+    radial-gradient(80% 80% at 100% 100%, rgba(245, 158, 11, 0.12) 0%, transparent 56%),
+    rgba(255, 255, 255, 0.84);
+}
+
+.budget-spotlight.is-over {
+  border-color: rgba(251, 113, 133, 0.45);
+  background:
+    radial-gradient(85% 95% at 0% 0%, rgba(244, 63, 94, 0.18) 0%, transparent 58%),
+    var(--glass-bg);
+}
+
+.budget-spotlight-metrics {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.budget-main-figure {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.budget-big-num {
+  font-size: 2.05rem;
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.budget-big-num.positive { color: #34d399; }
+.budget-big-num.warning { color: #fbbf24; }
+.budget-big-num.negative { color: #fb7185; }
+
+html[data-theme='light'] .budget-big-num.positive { color: #059669; }
+html[data-theme='light'] .budget-big-num.warning { color: #d97706; }
+html[data-theme='light'] .budget-big-num.negative { color: #e11d48; }
+
+.budget-tomorrow-box {
+  border-radius: 18px;
+  padding: 11px 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid var(--glass-border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+html[data-theme='light'] .budget-tomorrow-box {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.budget-thirds-bar {
+  display: flex;
+  height: 9px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.thirds-seg-invest { background: linear-gradient(90deg, #10b981, #34d399); border-radius: 999px; }
+.thirds-seg-oblig { background: linear-gradient(90deg, #8b5cf6, #a78bfa); border-radius: 999px; }
+.thirds-seg-spend { background: linear-gradient(90deg, #0ea5e9, #f5c451); border-radius: 999px; }
+
+/* ============================================================================
+   3. Spatial Command Dock (Horizontal Sculptural Tiles)
+   ============================================================================ */
+.command-dock {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.utility-strip-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.utility-pill-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 22px;
+  background: var(--glass-bg-gradient), var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), 0 8px 22px rgba(0, 0, 0, 0.22);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 170ms var(--spring), border-color 170ms ease;
+}
+
+.utility-pill-card:active {
+  transform: scale(0.96);
+}
+
+.dock-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 8px;
+  border-radius: 22px;
+  background: var(--glass-bg-gradient), var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), 0 8px 22px rgba(0, 0, 0, 0.22);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 180ms var(--spring), border-color 180ms ease;
+}
+
+.dock-tile:active {
+  transform: scale(0.95);
+}
+
+.dock-tile-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.25);
+}
+
+.dock-tile-icon.emerald { background: linear-gradient(135deg, #059669, #34d399); }
+.dock-tile-icon.cyan { background: linear-gradient(135deg, #0284c7, #38bdf8); }
+.dock-tile-icon.violet { background: linear-gradient(135deg, #7c3aed, #a78bfa); }
+.dock-tile-icon.amber { background: linear-gradient(135deg, #d97706, #fbbf24); }
+
+.dock-tile-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* ============================================================================
+   4. Full Smart Daily Budget Page Styles (/budget)
+   ============================================================================ */
+.budget-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 24px;
+}
+
+.budget-hero-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  padding: 20px 18px;
+  background:
+    radial-gradient(110% 90% at 8% 0%, rgba(16, 185, 129, 0.24) 0%, transparent 56%),
+    radial-gradient(95% 95% at 96% 100%, rgba(245, 196, 81, 0.18) 0%, transparent 58%),
+    linear-gradient(155deg, rgba(11, 20, 42, 0.94) 0%, rgba(6, 10, 24, 0.98) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 22px 52px rgba(0, 0, 0, 0.45);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.budget-hero-card.over {
+  background:
+    radial-gradient(110% 90% at 8% 0%, rgba(244, 63, 94, 0.28) 0%, transparent 58%),
+    linear-gradient(155deg, rgba(28, 12, 26, 0.95) 0%, rgba(10, 8, 22, 0.98) 100%);
+  border-color: rgba(251, 113, 133, 0.45);
+}
+
+.budget-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.budget-kpi-box {
+  border-radius: 18px;
+  padding: 11px 10px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.budget-kpi-label {
+  font-size: 0.7rem;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+.budget-kpi-val {
+  font-size: 1.08rem;
+  font-weight: 800;
+}
+
+.thirds-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.third-card {
+  border-radius: 20px;
+  padding: 13px 11px;
+  background: var(--surface-alt);
+  border: 1px solid var(--glass-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.third-card.invest {
+  border-color: rgba(52, 211, 153, 0.36);
+  background: linear-gradient(160deg, rgba(16, 185, 129, 0.14), rgba(16, 185, 129, 0.03));
+}
+
+.third-card.oblig {
+  border-color: rgba(167, 139, 250, 0.36);
+  background: linear-gradient(160deg, rgba(139, 92, 246, 0.14), rgba(139, 92, 246, 0.03));
+}
+
+.third-card.spend {
+  border-color: rgba(56, 189, 248, 0.36);
+  background: linear-gradient(160deg, rgba(14, 165, 233, 0.14), rgba(245, 196, 81, 0.05));
+}
+
+/* Metallic Wallet Cards Carousel */
+.wallets-carousel {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.wallets-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.wallet-card-pro {
+  flex: 0 0 218px;
+  scroll-snap-align: start;
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 15px 15px 14px;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 14px 30px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 132px;
+}
+
+/* Monthly Rollover Day Timeline */
+.rollover-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: none;
+}
+
+.rollover-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.rollover-day-pill {
+  flex: 0 0 68px;
+  border-radius: 16px;
+  padding: 9px 7px;
+  border: 1px solid var(--glass-border-subtle);
+  background: var(--surface-alt);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: transform 150ms var(--spring), border-color 150ms ease;
+}
+
+.rollover-day-pill.is-today {
+  border-color: var(--primary-cyan);
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.rollover-day-pill.is-selected {
+  transform: translateY(-2px);
+  border-color: #f5c451;
+}
+
+.rollover-day-pill.status-saved {
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.rollover-day-pill.status-over {
+  border-color: rgba(251, 113, 133, 0.55);
+  background: rgba(244, 63, 94, 0.14);
+}
+
+.quick-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.quick-preset-chip {
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms var(--spring), background 140ms ease;
+}
+
+.quick-preset-chip:active {
+  transform: scale(0.95);
+}
+
+.necessity-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.necessity-pill {
+  padding: 9px 8px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+}
+
+.necessity-pill.active-essential {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.necessity-pill.active-optional {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.necessity-pill.active-unnecessary {
+  border-color: #fb7185;
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+}
+
+html[data-theme='light'] .necessity-pill.active-essential { color: #065f46; }
+html[data-theme='light'] .necessity-pill.active-optional { color: #92400e; }
+html[data-theme='light'] .necessity-pill.active-unnecessary { color: #9f1239; }
+
+.audit-panel {
+  border-radius: 24px;
+  padding: 16px;
+  border: 1px solid rgba(251, 113, 133, 0.34);
+  background:
+    radial-gradient(90% 90% at 0% 0%, rgba(244, 63, 94, 0.14), transparent 60%),
+    var(--glass-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 420px) {
+  .thirds-grid {
+    grid-template-columns: 1fr;
+  }
+  .command-dock {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .budget-spotlight-metrics {
+    grid-template-columns: 1fr;
+  }
+}

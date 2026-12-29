@@ -30,14 +30,29 @@ function startLanHttpsProxy(targetPort: number, listenPort: number) {
       if (!res.headersSent) {
         res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
-      res.end('تعذر الوصول للخادم المحلي');
+      if (!res.writableEnded) {
+        res.end('تعذر الوصول للخادم المحلي');
+      }
     });
     req.on('error', () => upstream.destroy());
+    res.on('close', () => {
+      if (!res.writableEnded) upstream.destroy();
+    });
     req.pipe(upstream);
   });
 
+  // Prevent Node's default 5s HTTP keep-alive timeout from dropping iOS Safari / Tailscale connections
+  proxyServer.keepAliveTimeout = 65_000;
+  proxyServer.headersTimeout = 70_000;
+  proxyServer.requestTimeout = 0;
+
   proxyServer.on('upgrade', (req, socket, head) => {
+    const netSock = socket as net.Socket;
+    netSock.setKeepAlive?.(true, 15_000);
+    netSock.setNoDelay?.(true);
     const upstream = net.connect(targetPort, '127.0.0.1', () => {
+      upstream.setKeepAlive(true, 15_000);
+      upstream.setNoDelay(true);
       const headerLines: string[] = [`${req.method || 'GET'} ${req.url || '/'} HTTP/${req.httpVersion}`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         headerLines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
@@ -50,6 +65,12 @@ function startLanHttpsProxy(targetPort: number, listenPort: number) {
     });
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
+    upstream.on('close', () => {
+      if (!socket.destroyed) socket.destroy();
+    });
+    socket.on('close', () => {
+      if (!upstream.destroyed) upstream.destroy();
+    });
   });
 
   proxyServer.on('error', (err) => {
@@ -91,6 +112,12 @@ async function main() {
     }
   };
 
+  process.on('uncaughtException', (err) => {
+    console.error('[Jisr Server] Uncaught exception (kept alive):', err?.message || err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[Jisr Server] Unhandled rejection (kept alive):', reason);
+  });
   process.on('SIGTERM', () => void gracefulShutdown());
   process.on('SIGINT', () => void gracefulShutdown());
   process.on('message', (msg) => {

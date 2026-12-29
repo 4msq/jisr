@@ -11,9 +11,66 @@ import { SettingsPage } from './routes/Settings';
 import { PhoneSetupPage } from './routes/PhoneSetup';
 import { CallLogPage } from './routes/CallLog';
 import { SaduDashboardPage } from './routes/SaduDashboard';
+import { BudgetPage } from './routes/Budget';
 import { resolveApiUrl } from './lib/api';
 
 const APP_VERSION_KEY = 'jisr_seen_app_version_v2';
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'حدث خطأ غير متوقع في الواجهة' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          dir="rtl"
+          style={{
+            minHeight: '100dvh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '14px',
+            padding: '24px',
+            textAlign: 'center',
+            background: '#050816',
+            color: '#f8fafc',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+          }}
+        >
+          <div style={{ fontSize: '20px', fontWeight: 700 }}>حدث خلل مؤقت في واجهة جسر</div>
+          <div style={{ fontSize: '13px', opacity: 0.75, maxWidth: '340px' }}>{this.state.message}</div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              padding: '10px 22px',
+              borderRadius: '14px',
+              border: 'none',
+              background: '#2563eb',
+              color: '#fff',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            إعادة تحميل جسر
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export const App: React.FC = () => {
   // Automatically pick up new builds served on the single permanent URL without ever losing pairing
@@ -96,21 +153,24 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <BrowserRouter>
-      <AppShell>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/computer" element={<ComputerPage />} />
-          <Route path="/files" element={<FilesPage />} />
-          <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/assistant" element={<AssistantPage />} />
-          <Route path="/pair" element={<PairPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/phone-setup" element={<PhoneSetupPage />} />
-          <Route path="/calls" element={<CallLogPage />} />
-          <Route path="/sadu" element={<SaduDashboardPage />} />
-        </Routes>
-      </AppShell>
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <AppShell>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/computer" element={<ComputerPage />} />
+            <Route path="/files" element={<FilesPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/assistant" element={<AssistantPage />} />
+            <Route path="/pair" element={<PairPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/phone-setup" element={<PhoneSetupPage />} />
+            <Route path="/calls" element={<CallLogPage />} />
+            <Route path="/sadu" element={<SaduDashboardPage />} />
+            <Route path="/budget" element={<BudgetPage />} />
+          </Routes>
+        </AppShell>
+      </BrowserRouter>
+    </AppErrorBoundary>
   );
 };

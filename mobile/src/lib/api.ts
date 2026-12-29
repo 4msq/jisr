@@ -1,5 +1,5 @@
 import { mobileDb, type IdentityRow } from './db';
-import { getOrCreatePhoneKeyPair } from './keys';
+import { getOrCreatePhoneKeyPair, signWithPhoneKey } from './keys';
 import type {
   PairedDeviceDto,
   PcQuickCommand,
@@ -219,6 +219,60 @@ async function createNewPhoneIdentity(): Promise<IdentityRow> {
   return row;
 }
 
+let reclaimingPhonePromise: Promise<boolean> | null = null;
+
+export async function reclaimPhoneIdentity(): Promise<boolean> {
+  if (reclaimingPhonePromise) return reclaimingPhonePromise;
+  reclaimingPhonePromise = (async () => {
+    try {
+      const id = cachedIdentity ?? (await mobileDb.identity.get('me')) ?? readBackupIdentity();
+      if (!id || !id.deviceId || !id.token) return false;
+      const kp = await getOrCreatePhoneKeyPair();
+      const ts = Date.now();
+      const sigPayload = `reclaim|phone|${id.deviceId}|${id.accountId || ''}|${ts}`;
+      const sig = await signWithPhoneKey(sigPayload);
+      const pairedDesktops = await mobileDb.pairedDesktops.toArray().catch(() => []);
+      let shortcutKey: string | undefined;
+      try {
+        shortcutKey = localStorage.getItem('jisr_shortcut_key_backup_v1') || undefined;
+      } catch {
+        // ignore
+      }
+      const res = await fetch(resolveApiUrl('/api/devices/reclaim'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'phone',
+          deviceId: id.deviceId,
+          accountId: id.accountId,
+          token: id.token,
+          name: id.phoneName || 'آيفوني',
+          publicKey: kp.publicKeySpkiB64,
+          timezone: id.timezone || 'Asia/Riyadh',
+          shortcutKey,
+          ts,
+          sig,
+          pairings: pairedDesktops.map((d) => ({
+            pairingId: d.pairingId,
+            deviceId: d.deviceId,
+            accountId: id.accountId,
+            name: d.name,
+            publicKey: d.publicKey,
+            permissions: d.permissions,
+          })),
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  })();
+  reclaimingPhonePromise.finally(() => {
+    reclaimingPhonePromise = null;
+  });
+  return reclaimingPhonePromise;
+}
+
 export async function apiFetch<T = unknown>(urlPath: string, init: RequestInit = {}): Promise<T> {
   const id = await ensurePhoneIdentity();
   const headers = new Headers(init.headers || {});
@@ -226,14 +280,47 @@ export async function apiFetch<T = unknown>(urlPath: string, init: RequestInit =
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(resolveApiUrl(urlPath), { ...init, headers });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const err = new Error(body.error || `خطأ في الخادم (${res.status})`) as ApiError;
-    err.status = res.status;
-    throw err;
+  const method = (init.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
+  let lastErr: unknown = null;
+  let triedReclaim = false;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ac = !init.signal ? new AbortController() : null;
+    const timeoutId = ac ? window.setTimeout(() => ac.abort(), 25_000) : null;
+    try {
+      const res = await fetch(resolveApiUrl(urlPath), {
+        ...init,
+        headers,
+        signal: init.signal ?? ac?.signal,
+      });
+      if (res.status === 401 && !triedReclaim) {
+        triedReclaim = true;
+        const reclaimed = await reclaimPhoneIdentity();
+        if (reclaimed) {
+          attempt = 0; // retry immediately with reclaimed identity
+          continue;
+        }
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const err = new Error(body.error || `خطأ في الخادم (${res.status})`) as ApiError;
+        err.status = res.status;
+        throw err;
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      const isApiErr = Boolean((err as ApiError)?.status);
+      if (isApiErr || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    }
   }
-  return (await res.json()) as T;
+  throw lastErr instanceof Error ? lastErr : new Error('تعذّر الاتصال بالخادم');
 }
 
 export async function mintLinkToken(): Promise<{ token: string; expiresAt: string }> {
@@ -281,6 +368,7 @@ class PhoneWsClient {
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private pongDeadlineTimer: number | null = null;
+  private connectTimeoutTimer: number | null = null;
   private connecting = false;
   private lifecycleBound = false;
 
@@ -358,7 +446,7 @@ class PhoneWsClient {
     // Probe existing socket immediately after phone unlock to detect half-open dead connections
     try {
       this.ws.send(JSON.stringify({ type: 'ping' } satisfies WsClientMessage));
-      this.armPongDeadline(2500);
+      this.armPongDeadline(4500);
     } catch {
       this.reconnectNow();
     }
@@ -379,10 +467,18 @@ class PhoneWsClient {
     return this.connected && Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
+  private clearConnectTimeout() {
+    if (this.connectTimeoutTimer !== null) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
+  }
+
   reconnectNow() {
     this.authBlocked = false;
     this.reconnectDelayMs = 1500;
     this.setAuthError(null);
+    this.clearConnectTimeout();
     this.stopHeartbeat();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
@@ -420,7 +516,7 @@ class PhoneWsClient {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
       try {
         this.ws.send(JSON.stringify({ type: 'ping' } satisfies WsClientMessage));
-        this.armPongDeadline(6000);
+        this.armPongDeadline(12_000);
       } catch {
         this.reconnectNow();
       }
@@ -462,17 +558,27 @@ class PhoneWsClient {
       const ws = new WebSocket(this.resolveWsUrl());
       this.ws = ws;
 
+      // Guard against iOS Safari WebSockets hanging forever in CONNECTING after lock-screen wake
+      this.clearConnectTimeout();
+      this.connectTimeoutTimer = window.setTimeout(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) {
+          this.reconnectNow();
+        }
+      }, 10_000);
+
       ws.onopen = () => {
         if (this.ws !== ws) return;
+        this.clearConnectTimeout();
         ws.send(JSON.stringify({ type: 'auth', token: id.token } satisfies WsClientMessage));
       };
 
       ws.onmessage = (ev) => {
         if (this.ws !== ws) return;
+        // Any incoming frame proves the connection is alive
+        this.clearPongDeadline();
         try {
           const msg = JSON.parse(ev.data) as WsServerMessage;
           if (msg.type === 'pong') {
-            this.clearPongDeadline();
             return;
           }
           if (msg.type === 'auth.ok') {
@@ -482,11 +588,18 @@ class PhoneWsClient {
             this.setConnected(true);
             this.startHeartbeat();
           } else if (msg.type === 'auth.error') {
-            this.authBlocked = true;
-            this.setConnected(false);
-            this.setAuthError(
-              msg.error || 'تعذر توثيق هذا الجهاز بالخادم — يرجى إعادة الربط المباشر أو نقل الربط من الإعدادات.'
-            );
+            // Self-heal forever pairing if cloud server restarted with fresh DB
+            void reclaimPhoneIdentity().then((reclaimed) => {
+              if (reclaimed) {
+                this.reconnectNow();
+                return;
+              }
+              this.authBlocked = true;
+              this.setConnected(false);
+              this.setAuthError(
+                msg.error || 'تعذر توثيق هذا الجهاز بالخادم — يرجى إعادة الربط المباشر أو نقل الربط من الإعدادات.'
+              );
+            });
           } else if (msg.type === 'pc.command.result') {
             const p = this.pendingCmds.get(msg.reqId);
             if (p) {
@@ -503,6 +616,7 @@ class PhoneWsClient {
 
       ws.onclose = (ev) => {
         if (this.ws !== ws) return;
+        this.clearConnectTimeout();
         this.stopHeartbeat();
         this.ws = null;
         this.setConnected(false);

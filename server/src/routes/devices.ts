@@ -1,10 +1,57 @@
 import type { FastifyInstance } from 'fastify';
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import { makeAuthPreHandler } from '../auth.js';
 import { hashToken, newId, randomToken } from '../crypto.js';
 import type { WsHub } from '../ws/hub.js';
 import type { PairedDeviceDto } from '@jisr/shared';
+
+const reclaimPairingItemSchema = z.object({
+  pairingId: z.string().min(6),
+  deviceId: z.string().min(6),
+  accountId: z.string().min(6).optional(),
+  name: z.string().min(1).max(80),
+  publicKey: z.string().min(20),
+  permissions: z.object({
+    view: z.boolean().default(true),
+    control: z.boolean().default(true),
+    files: z.boolean().default(true),
+    unattended: z.boolean().default(true),
+  }),
+});
+
+const reclaimDeviceSchema = z.object({
+  kind: z.enum(['phone', 'desktop']),
+  deviceId: z.string().min(6),
+  accountId: z.string().min(6).optional(),
+  token: z.string().min(16),
+  name: z.string().min(1).max(80),
+  publicKey: z.string().min(20),
+  timezone: z.string().min(1).max(60).optional(),
+  shortcutKey: z.string().min(12).optional(),
+  ts: z.number(),
+  sig: z.string().min(20),
+  pairings: z.array(reclaimPairingItemSchema).max(20).optional(),
+});
+
+function verifyEcdsaSignature(publicKeySpkiB64: string, message: string, sigB64: string): boolean {
+  try {
+    const keyObj = crypto.createPublicKey({
+      key: Buffer.from(publicKeySpkiB64, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    return crypto.verify(
+      'sha256',
+      Buffer.from(message, 'utf8'),
+      { key: keyObj, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(sigB64, 'base64')
+    );
+  } catch {
+    return false;
+  }
+}
 
 const updatePermsSchema = z.object({
   view: z.boolean().optional(),
@@ -37,6 +84,180 @@ export function registerDeviceRoutes(app: FastifyInstance, db: Db, hub: WsHub, n
       if (v.expiresAtMs <= t) linkTokens.delete(k);
     }
   };
+
+  // Cryptographic Self-Healing Forever Pairing:
+  // If a cloud container restarts/migrates with an empty DB, a previously paired Phone or Desktop
+  // proves ownership via its hardware-stored ECDSA P-256 private key and restores its exact identity,
+  // token, Apple Pay shortcutKey, and pairings seamlessly with ZERO QR re-scan!
+  app.post('/api/devices/reclaim', async (req, reply) => {
+    const parsed = reclaimDeviceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'بيانات استعادة الربط الدائم غير صالحة' });
+    }
+    const data = parsed.data;
+    if (Math.abs(now().getTime() - data.ts) > 10 * 60_000) {
+      return reply.code(400).send({ error: 'انتهت صلاحية توقيع الاستعادة — أعد المحاولة' });
+    }
+
+    const sigPayload = `reclaim|${data.kind}|${data.deviceId}|${data.accountId || ''}|${data.ts}`;
+    if (!verifyEcdsaSignature(data.publicKey, sigPayload, data.sig)) {
+      return reply.code(403).send({ error: 'فشل التحقق من التوقيع التشفيري للجهاز' });
+    }
+
+    const nowIso = now().toISOString();
+    const tokenHash = hashToken(data.token);
+
+    // Never reclaim a device that was explicitly revoked by the user
+    const existingDev = db
+      .prepare('SELECT id, public_key, revoked_at, account_id FROM devices WHERE id = ?')
+      .get(data.deviceId) as
+      | { id: string; public_key: string; revoked_at: string | null; account_id: string | null }
+      | undefined;
+
+    if (existingDev?.revoked_at) {
+      return reply.code(403).send({ error: 'تم إلغاء صلاحية هذا الجهاز مسبقًا' });
+    }
+    if (existingDev && existingDev.public_key !== data.publicKey) {
+      return reply.code(403).send({ error: 'تعارض في المفتاح العام للجهاز' });
+    }
+
+    db.exec('BEGIN;');
+    try {
+      if (data.kind === 'phone') {
+        const accountId = data.accountId || existingDev?.account_id || newId();
+        const tz = data.timezone || 'Asia/Riyadh';
+
+        db.prepare(
+          `INSERT OR IGNORE INTO accounts (id, timezone, settings_json, created_at)
+           VALUES (?, ?, '{}', ?)`
+        ).run(accountId, tz, nowIso);
+        db.prepare(`INSERT OR IGNORE INTO call_settings (account_id) VALUES (?)`).run(accountId);
+
+        if (!existingDev) {
+          db.prepare(
+            `INSERT INTO devices (id, account_id, kind, name, public_key, token_hash, last_seen_at, created_at)
+             VALUES (?, ?, 'phone', ?, ?, ?, ?, ?)`
+          ).run(data.deviceId, accountId, data.name, data.publicKey, tokenHash, nowIso, nowIso);
+        } else {
+          db.prepare(
+            `UPDATE devices SET account_id = ?, name = ?, token_hash = ?, last_seen_at = ? WHERE id = ?`
+          ).run(accountId, data.name, tokenHash, nowIso, data.deviceId);
+        }
+
+        // Restore permanent Apple Pay / Shortcut webhook key if preserved by phone
+        if (data.shortcutKey) {
+          db.prepare(
+            `INSERT OR IGNORE INTO shortcut_tokens (account_id, token_hash, token_plain, created_at, last_used_at)
+             VALUES (?, ?, ?, ?, NULL)`
+          ).run(accountId, hashToken(data.shortcutKey), data.shortcutKey, nowIso);
+        }
+
+        // Restore saved desktop pairings (using deterministic placeholder token until desktop itself reclaims)
+        for (const p of data.pairings || []) {
+          const deskExists = db.prepare('SELECT id, revoked_at FROM devices WHERE id = ?').get(p.deviceId) as
+            | { id: string; revoked_at: string | null }
+            | undefined;
+          if (deskExists?.revoked_at) continue;
+          if (!deskExists) {
+            db.prepare(
+              `INSERT INTO devices (id, account_id, kind, name, public_key, token_hash, last_seen_at, created_at)
+               VALUES (?, ?, 'desktop', ?, ?, ?, ?, ?)`
+            ).run(p.deviceId, accountId, p.name, p.publicKey, hashToken(`pending:${p.deviceId}`), nowIso, nowIso);
+          }
+          const pairExists = db
+            .prepare('SELECT id, revoked_at FROM pairings WHERE phone_id = ? AND desktop_id = ?')
+            .get(data.deviceId, p.deviceId) as { id: string; revoked_at: string | null } | undefined;
+          if (!pairExists) {
+            db.prepare(
+              `INSERT OR IGNORE INTO pairings
+               (id, account_id, phone_id, desktop_id, perm_view, perm_control, perm_files, perm_unattended, revoked_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+            ).run(
+              p.pairingId,
+              accountId,
+              data.deviceId,
+              p.deviceId,
+              p.permissions.view ? 1 : 0,
+              p.permissions.control ? 1 : 0,
+              p.permissions.files ? 1 : 0,
+              p.permissions.unattended ? 1 : 0,
+              nowIso
+            );
+          }
+        }
+      } else {
+        // Desktop reclaim
+        const primaryAccountId = data.pairings?.[0]?.accountId || existingDev?.account_id || null;
+        if (primaryAccountId) {
+          db.prepare(
+            `INSERT OR IGNORE INTO accounts (id, timezone, settings_json, created_at)
+             VALUES (?, 'Asia/Riyadh', '{}', ?)`
+          ).run(primaryAccountId, nowIso);
+          db.prepare(`INSERT OR IGNORE INTO call_settings (account_id) VALUES (?)`).run(primaryAccountId);
+        }
+
+        if (!existingDev) {
+          db.prepare(
+            `INSERT INTO devices (id, account_id, kind, name, public_key, token_hash, last_seen_at, created_at)
+             VALUES (?, ?, 'desktop', ?, ?, ?, ?, ?)`
+          ).run(data.deviceId, primaryAccountId, data.name, data.publicKey, tokenHash, nowIso, nowIso);
+        } else {
+          db.prepare(
+            `UPDATE devices SET name = ?, token_hash = ?, last_seen_at = ?, account_id = COALESCE(account_id, ?) WHERE id = ?`
+          ).run(data.name, tokenHash, nowIso, primaryAccountId, data.deviceId);
+        }
+
+        for (const p of data.pairings || []) {
+          const phoneRow = db
+            .prepare('SELECT id, account_id, revoked_at FROM devices WHERE id = ?')
+            .get(p.deviceId) as { id: string; account_id: string | null; revoked_at: string | null } | undefined;
+          if (phoneRow?.revoked_at) continue;
+          const acctId = phoneRow?.account_id || p.accountId || primaryAccountId;
+          if (!acctId) continue;
+
+          db.prepare(
+            `INSERT OR IGNORE INTO accounts (id, timezone, settings_json, created_at)
+             VALUES (?, 'Asia/Riyadh', '{}', ?)`
+          ).run(acctId, nowIso);
+          db.prepare(`INSERT OR IGNORE INTO call_settings (account_id) VALUES (?)`).run(acctId);
+
+          if (!phoneRow) {
+            db.prepare(
+              `INSERT INTO devices (id, account_id, kind, name, public_key, token_hash, last_seen_at, created_at)
+               VALUES (?, ?, 'phone', ?, ?, ?, ?, ?)`
+            ).run(p.deviceId, acctId, p.name, p.publicKey, hashToken(`pending:${p.deviceId}`), nowIso, nowIso);
+          }
+
+          const pairExists = db
+            .prepare('SELECT id, revoked_at FROM pairings WHERE phone_id = ? AND desktop_id = ?')
+            .get(p.deviceId, data.deviceId) as { id: string; revoked_at: string | null } | undefined;
+          if (!pairExists) {
+            db.prepare(
+              `INSERT OR IGNORE INTO pairings
+               (id, account_id, phone_id, desktop_id, perm_view, perm_control, perm_files, perm_unattended, revoked_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+            ).run(
+              p.pairingId,
+              acctId,
+              p.deviceId,
+              data.deviceId,
+              p.permissions.view ? 1 : 0,
+              p.permissions.control ? 1 : 0,
+              p.permissions.files ? 1 : 0,
+              p.permissions.unattended ? 1 : 0,
+              nowIso
+            );
+          }
+        }
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    return { ok: true, reclaimed: true, deviceId: data.deviceId };
+  });
 
   // Generate single-use 10-minute link transfer token to carry pairing seamlessly across URLs/origins
   app.post('/api/devices/link-token', { preHandler: requirePhoneAccount }, async (req, reply) => {

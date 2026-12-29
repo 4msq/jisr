@@ -25,6 +25,7 @@ import { listLearnedKnowledge, saveExplicitLearnedSkill } from './learning.js';
 import { dispatchFreeInteractiveCall } from '../calls/freeCallProvider.js';
 import { startBackgroundMission } from './missionRunner.js';
 import { savePersonaMode } from '../routes/triggers.js';
+import { getBudgetOverviewForAccount, recordBudgetExpenseForAccount } from '../routes/budget.js';
 
 export interface PcToolContext {
   hub: WsHub;
@@ -1269,6 +1270,32 @@ export const PC_TOOL_DECLARATIONS: Array<{ name: string; description: string; pa
         mode: { type: 'STRING', enum: ['pilot', 'balanced', 'engineer'] },
       },
       required: ['mode'],
+    },
+  },
+  {
+    name: 'budget_overview',
+    description:
+      'Inspect the user Smart Daily Budget: 1/3 salary split (investment, obligations, spending), how much is available today, how much was spent today, projected budget for tomorrow (with rollover/deficit carryover), all tracked wallets & balances, and unnecessary purchases summary.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'budget_add_expense',
+    description:
+      'Record a daily expense into the user Smart Daily Budget, automatically deducting from the matching wallet and recalculating today & tomorrow rollover budget.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Short Arabic description of what was bought (e.g. قهوة، غداء، بنزين)' },
+        amount: { type: 'NUMBER', description: 'Amount spent in user currency' },
+        category: { type: 'STRING', description: 'Optional category (مقاهي، مطاعم، مواصلات، تسوق، ترفيه، فواتير)' },
+        necessity: {
+          type: 'STRING',
+          enum: ['essential', 'optional', 'unnecessary'],
+          description: 'essential (ضروري), optional (كمالي), or unnecessary (ما له داعي)',
+        },
+        walletName: { type: 'STRING', description: 'Optional wallet name (e.g. الراجحي، STC Pay، Apple Pay، الكاش)' },
+      },
+      required: ['title', 'amount'],
     },
   },
 ];
@@ -2659,6 +2686,57 @@ export async function executePcTool(
         | 'engineer';
       const saved = savePersonaMode(ctx.accountId, mode, ctx.config);
       return { ok: true, result: { personaMode: saved.personaMode } };
+    }
+
+    case 'budget_overview': {
+      const overview = getBudgetOverviewForAccount(ctx.db, ctx.accountId, 'Asia/Riyadh');
+      return {
+        ok: true,
+        result: {
+          salary: overview.summary.config.monthlySalary,
+          currency: overview.summary.config.currency,
+          investmentTotal: overview.summary.investmentTotal,
+          obligationsActualTotal: overview.summary.obligationsActualTotal,
+          unusedObligationsToInvestment: overview.summary.unusedObligationsToInvestment,
+          spendingThird: overview.summary.spendingThird,
+          baseDailyBudget: overview.summary.baseDailyBudget,
+          todayBudgetAvailable: overview.summary.todayBudgetAvailable,
+          todaySpent: overview.summary.todaySpent,
+          todayRemaining: overview.summary.todayRemaining,
+          tomorrowProjectedBudget: overview.summary.tomorrowProjectedBudget,
+          totalWalletsBalance: overview.summary.totalWalletsBalance,
+          wallets: overview.summary.walletStats,
+        },
+      };
+    }
+
+    case 'budget_add_expense': {
+      const title = String(args.title || '').trim();
+      const amount = Number(args.amount || 0);
+      if (!title || !(amount > 0)) {
+        return { ok: false, error: 'يرجى تحديد وصف ومبلغ صحيح للمصروف' };
+      }
+      const necessity =
+        args.necessity === 'essential' || args.necessity === 'unnecessary' ? args.necessity : 'optional';
+      const rec = recordBudgetExpenseForAccount(ctx.db, ctx.accountId, {
+        title,
+        amount,
+        category: typeof args.category === 'string' ? args.category : 'عام',
+        necessity,
+        walletNameQuery: typeof args.walletName === 'string' ? args.walletName : undefined,
+      });
+      const overview = getBudgetOverviewForAccount(ctx.db, ctx.accountId, 'Asia/Riyadh');
+      return {
+        ok: true,
+        result: {
+          expenseId: rec.expenseId,
+          walletName: rec.walletName,
+          todaySpent: overview.summary.todaySpent,
+          todayRemaining: overview.summary.todayRemaining,
+          tomorrowProjectedBudget: overview.summary.tomorrowProjectedBudget,
+          currency: overview.summary.config.currency,
+        },
+      };
     }
 
     case 'power_action': {
