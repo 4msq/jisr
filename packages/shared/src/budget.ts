@@ -115,6 +115,11 @@ export interface BudgetWeeklySummaryDto {
   weeklySpent: number;
   weeklyRemaining: number;
   progressPct: number;
+  // Projections if user saves the rest of today / the rest of this week:
+  ifSavedTodayTomorrow: number;
+  ifSavedWeekNextWeek: number;
+  ifSavedWeekNextWeekDaily: number;
+  nextWeekDaysCount: number;
   days: BudgetWeekDayItem[];
 }
 
@@ -189,6 +194,7 @@ function buildWeeklySummary(params: {
   todayRemaining: number;
   tomorrowProjectedBudget: number;
   effectiveRemainingPool: number;
+  daysRemainingInCycle: number;
   cycleDays: BudgetDayLedger[];
   allExpenses: BudgetExpenseDto[];
 }): BudgetWeeklySummaryDto {
@@ -200,6 +206,7 @@ function buildWeeklySummary(params: {
     todayRemaining,
     tomorrowProjectedBudget,
     effectiveRemainingPool,
+    daysRemainingInCycle,
     cycleDays,
     allExpenses,
   } = params;
@@ -288,6 +295,31 @@ function buildWeeklySummary(params: {
   const progressPct =
     weeklyBudget > 0 ? Math.min(100, Math.max(0, Math.round((weeklySpent / weeklyBudget) * 100))) : 0;
 
+  // Projections:
+  // 1) If user stops spending for the rest of today -> what they will have tomorrow
+  const ifSavedTodayTomorrow = round2(tomorrowProjectedBudget);
+
+  // 2) If user saves the rest of this week -> what they will have next week!
+  let ifSavedWeekNextWeek: number;
+  let nextWeekDaysCount = 7;
+  if (mode === 'wallets') {
+    const daysAfterThisWeek = Math.max(0, daysRemainingInCycle - futureDaysCount);
+    if (daysAfterThisWeek > 0) {
+      nextWeekDaysCount = Math.min(7, daysAfterThisWeek);
+      const dailyAfterThisWeek = effectiveRemainingPool / daysAfterThisWeek;
+      ifSavedWeekNextWeek = round2(dailyAfterThisWeek * nextWeekDaysCount);
+    } else {
+      // Last week of the month: all unspent balance carries forward as surplus into next month's first week
+      nextWeekDaysCount = 7;
+      ifSavedWeekNextWeek = round2(Math.max(0, effectiveRemainingPool));
+    }
+  } else {
+    nextWeekDaysCount = 7;
+    ifSavedWeekNextWeek = round2(baseDailyBudget * 7 + weeklyRemaining);
+  }
+  const ifSavedWeekNextWeekDaily =
+    nextWeekDaysCount > 0 ? round2(ifSavedWeekNextWeek / nextWeekDaysCount) : 0;
+
   return {
     weekStartIso,
     weekEndIso,
@@ -295,6 +327,10 @@ function buildWeeklySummary(params: {
     weeklySpent,
     weeklyRemaining,
     progressPct,
+    ifSavedTodayTomorrow,
+    ifSavedWeekNextWeek,
+    ifSavedWeekNextWeekDaily,
+    nextWeekDaysCount,
     days: weekDays,
   };
 }
@@ -514,6 +550,7 @@ export function computeSmartBudgetSummary(params: {
       todayRemaining: todayRemainingLive,
       tomorrowProjectedBudget: tomorrowProjectedLive,
       effectiveRemainingPool,
+      daysRemainingInCycle: daysRemaining,
       cycleDays: days,
       allExpenses: expenses,
     });
@@ -568,6 +605,7 @@ export function computeSmartBudgetSummary(params: {
     todayRemaining,
     tomorrowProjectedBudget,
     effectiveRemainingPool: totalRemainingCycle,
+    daysRemainingInCycle: daysRemaining,
     cycleDays: days,
     allExpenses: expenses,
   });

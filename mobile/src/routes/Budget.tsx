@@ -921,6 +921,63 @@ export const BudgetPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Savings Forecast Strip: If Saved Today -> Tomorrow | If Saved This Week -> Next Week */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                borderRadius: 16,
+                padding: '10px 12px',
+                background: 'linear-gradient(155deg, rgba(16,185,129,0.16), rgba(14,165,233,0.06))',
+                border: '1px solid rgba(52, 211, 153, 0.3)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+              }}
+            >
+              <span style={{ fontSize: '0.7rem', color: '#6ee7b7', fontWeight: 700 }}>
+                لو وفّرت اليوم ← بكرة يصير لك
+              </span>
+              <span className="tabular-nums" style={{ fontSize: '1.12rem', fontWeight: 800, color: '#34d399' }}>
+                {fmtMoney(summary.weekly.ifSavedTodayTomorrow, currency)}
+              </span>
+              <span className="muted" style={{ fontSize: '0.67rem' }}>
+                {summary.todayRemaining > 0
+                  ? `فائض اليوم (${fmtMoney(summary.todayRemaining, currency)}) يرفع بكرة`
+                  : summary.todayRemaining < 0
+                    ? `بعد خصم زيادة اليوم (${fmtMoney(Math.abs(summary.todayRemaining), currency)})`
+                    : 'نفس حصتك اليومية الأساسية'}
+              </span>
+            </div>
+
+            <div
+              style={{
+                borderRadius: 16,
+                padding: '10px 12px',
+                background: 'linear-gradient(155deg, rgba(56,189,248,0.16), rgba(139,92,246,0.08))',
+                border: '1px solid rgba(56, 189, 248, 0.3)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+              }}
+            >
+              <span style={{ fontSize: '0.7rem', color: '#7dd3fc', fontWeight: 700 }}>
+                لو وفّرت هالأسبوع ← الأسبوع الجاي
+              </span>
+              <span className="tabular-nums" style={{ fontSize: '1.12rem', fontWeight: 800, color: '#38bdf8' }}>
+                {fmtMoney(summary.weekly.ifSavedWeekNextWeek, currency)}
+              </span>
+              <span className="muted tabular-nums" style={{ fontSize: '0.67rem' }}>
+                بمعدل {fmtMoney(summary.weekly.ifSavedWeekNextWeekDaily, currency)} / يوم
+              </span>
+            </div>
+          </div>
+
           {/* All 7 Days of the Week */}
           <div className="weekly-days-grid">
             {summary.weekly.days.map((wd) => (

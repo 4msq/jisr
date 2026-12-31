@@ -280,11 +280,14 @@ describe('Smart 1/3 Salary & Daily Rollover Budget Engine', () => {
     expect(afterTransferIn.todayRemaining).toBe(10);
     expect(afterTransferIn.tomorrowProjectedBudget).toBe(71.11);
 
-    // 4. Verify weekly budget summary has all 7 days (Sunday..Saturday) & accurate weekly remaining
+    // 4. Verify weekly budget summary has all 7 days (Sunday..Saturday) & savings projections for tomorrow and next week
     expect(afterTransferIn.weekly.days.length).toBe(7);
     expect(afterTransferIn.weekly.days[0].dayNameAr).toBe('الأحد');
     expect(afterTransferIn.weekly.days[6].dayNameAr).toBe('السبت');
     expect(afterTransferIn.weekly.weeklySpent).toBe(60);
     expect(afterTransferIn.weekly.weeklyRemaining).toBeGreaterThan(0);
+    expect(afterTransferIn.weekly.ifSavedTodayTomorrow).toBe(71.11);
+    expect(afterTransferIn.weekly.ifSavedWeekNextWeek).toBeGreaterThan(0);
+    expect(afterTransferIn.weekly.ifSavedWeekNextWeekDaily).toBeGreaterThan(0);
   });
 });
