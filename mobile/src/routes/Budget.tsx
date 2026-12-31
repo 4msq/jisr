@@ -211,7 +211,7 @@ export const BudgetPage: React.FC = () => {
       if (!expWalletId && res.wallets.length > 0) {
         setExpWalletId(res.wallets[0].id);
       }
-      if (res.summary.config.monthlySalary <= 0) {
+      if (res.summary.config.budgetMode === 'salary' && res.summary.config.monthlySalary <= 0) {
         setEditingSalary(true);
       }
     } catch (err) {
@@ -313,6 +313,38 @@ export const BudgetPage: React.FC = () => {
     }
   };
 
+  const handleSwitchBudgetMode = async (mode: 'wallets' | 'salary') => {
+    hapticTap(8);
+    try {
+      await apiFetch('/api/budget/config', {
+        method: 'PUT',
+        body: JSON.stringify({ budgetMode: mode, tz: viewerTz }),
+      });
+      if (mode === 'salary' && (summary?.config.monthlySalary || 0) <= 0) {
+        setEditingSalary(true);
+      } else {
+        setEditingSalary(false);
+      }
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذّر تغيير وضع الحسبة');
+    }
+  };
+
+  const handleToggleThirdsOnWallets = async () => {
+    if (!summary) return;
+    hapticTap(6);
+    await apiFetch('/api/budget/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        budgetMode: 'wallets',
+        applyThirdsToWallets: !summary.config.applyThirdsToWallets,
+        tz: viewerTz,
+      }),
+    });
+    await loadOverview();
+  };
+
   const handleSaveSalary = async (e: React.FormEvent) => {
     e.preventDefault();
     const val = Number(salaryInput.replace(/,/g, '').trim());
@@ -324,6 +356,7 @@ export const BudgetPage: React.FC = () => {
         method: 'PUT',
         body: JSON.stringify({
           monthlySalary: val,
+          budgetMode: 'salary',
           cycleStartDay: Math.max(1, Math.min(28, Number(cycleDayInput) || 1)),
           currency: 'ر.س',
           tz: viewerTz,
@@ -484,7 +517,10 @@ export const BudgetPage: React.FC = () => {
   }
 
   const isOverToday = Boolean(summary && summary.todayRemaining < 0);
-  const salarySet = Boolean(summary && summary.config.monthlySalary > 0);
+  const isWalletsMode = (summary?.config.budgetMode || 'wallets') === 'wallets';
+  const salarySet = isWalletsMode
+    ? Boolean(summary && (summary.totalWalletsBalance > 0 || summary.todaySpent > 0))
+    : Boolean(summary && summary.config.monthlySalary > 0);
 
   return (
     <div className="budget-page">
@@ -508,12 +544,45 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
+      {/* Mode Switcher: Live Card Balance vs Monthly Salary Thirds */}
+      <div
+        className="row"
+        style={{
+          gap: 8,
+          padding: 6,
+          borderRadius: 18,
+          background: 'var(--surface-alt)',
+          border: '1px solid var(--glass-border-subtle)',
+        }}
+      >
+        <button
+          type="button"
+          className={`btn btn-sm ${isWalletsMode ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1 }}
+          onClick={() => void handleSwitchBudgetMode('wallets')}
+        >
+          <CreditCard size={15} />
+          <span>حسب رصيد البطاقة (حي)</span>
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${!isWalletsMode ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1 }}
+          onClick={() => void handleSwitchBudgetMode('salary')}
+        >
+          <Coins size={15} />
+          <span>حسب الراتب (أثلاث 1/3)</span>
+        </button>
+      </div>
+
       {/* 1. Daily Rollover Hero Cockpit */}
       <section className={`budget-hero-card ${isOverToday ? 'over' : ''}`}>
         <div className="row-between" style={{ alignItems: 'flex-start', gap: 10 }}>
           <div className="col" style={{ gap: 4 }}>
             <span style={{ fontSize: '0.78rem', color: 'rgba(186, 230, 253, 0.85)', fontWeight: 600 }}>
-              الميزانية اليومية التراكمية · اليوم {summary?.todayDayIndex ?? 1} من {summary?.daysInCycle ?? 30}
+              {isWalletsMode
+                ? `حسبة حيّة من رصيد البطاقات · متبقي ${(summary?.daysRemaining ?? 0) + 1} يوم في الشهر`
+                : `الميزانية اليومية التراكمية · اليوم ${summary?.todayDayIndex ?? 1} من ${summary?.daysInCycle ?? 30}`}
             </span>
             <div
               className={`budget-big-num tabular-nums ${
@@ -526,35 +595,57 @@ export const BudgetPage: React.FC = () => {
                       : 'positive'
               }`}
             >
-              {salarySet ? fmtMoney(summary!.todayRemaining, currency) : 'أدخل راتبك للبدء'}
+              {salarySet
+                ? fmtMoney(summary!.todayRemaining, currency)
+                : isWalletsMode
+                  ? 'أدخل رصيد بطاقتك'
+                  : 'أدخل راتبك للبدء'}
             </div>
             <span style={{ fontSize: '0.82rem', color: 'rgba(226, 232, 240, 0.82)' }}>
               {!salarySet
-                ? 'أدخل راتبك الشهري ليقسمه جسر فورًا إلى 3 أثلاث وميزانية يومية ذكية.'
-                : isOverToday
-                  ? `تجاوزت ميزانية اليوم بـ ${fmtMoney(Math.abs(summary!.todayRemaining), currency)} — تم خصمها تلقائيًا من ميزانية بكرة`
-                  : summary!.todayCarryIn > 0
-                    ? `شامل +${fmtMoney(summary!.todayCarryIn, currency)} فائض مرحّل من الأيام السابقة`
-                    : summary!.todayCarryIn < 0
-                      ? `بعد خصم ${fmtMoney(Math.abs(summary!.todayCarryIn), currency)} عجز مرحّل من أمس`
-                      : 'المتبقي للصرف اليوم — أي ريال ما تصرفه يتراكم لبكرة تلقائيًا'}
+                ? isWalletsMode
+                  ? 'أدخل رصيد بطاقة برق أو الأهلي بالأسفل وسيقسمها جسر تلقائيًا ويعيد الحسبة مع كل دفع أو تحويل!'
+                  : 'أدخل راتبك الشهري ليقسمه جسر فورًا إلى 3 أثلاث وميزانية يومية ذكية.'
+                : isWalletsMode
+                  ? isOverToday
+                    ? `تجاوزت حصة اليوم بـ ${fmtMoney(Math.abs(summary!.todayRemaining), currency)} — تم تعديل ميزانية الأيام القادمة تلقائيًا`
+                    : `الرصيد الحالي في البطاقات ${fmtMoney(summary!.totalWalletsBalance, currency)} — تتعدل الحسبة فورًا مع أي دفع أو تحويل!`
+                  : isOverToday
+                    ? `تجاوزت ميزانية اليوم بـ ${fmtMoney(Math.abs(summary!.todayRemaining), currency)} — تم خصمها تلقائيًا من ميزانية بكرة`
+                    : summary!.todayCarryIn > 0
+                      ? `شامل +${fmtMoney(summary!.todayCarryIn, currency)} فائض مرحّل من الأيام السابقة`
+                      : summary!.todayCarryIn < 0
+                        ? `بعد خصم ${fmtMoney(Math.abs(summary!.todayCarryIn), currency)} عجز مرحّل من أمس`
+                        : 'المتبقي للصرف اليوم — أي ريال ما تصرفه يتراكم لبكرة تلقائيًا'}
             </span>
           </div>
 
-          <button
-            type="button"
-            className="btn-spatial-glass"
-            style={{ padding: '8px 12px', fontSize: '0.78rem', flexShrink: 0 }}
-            onClick={() => {
-              hapticTap();
-              setSalaryInput(summary?.config.monthlySalary ? String(summary.config.monthlySalary) : '');
-              setCycleDayInput(String(summary?.config.cycleStartDay || 1));
-              setEditingSalary((v) => !v);
-            }}
-          >
-            <Edit3 size={14} />
-            <span>{salarySet ? 'تعديل الراتب' : 'إدخال الراتب'}</span>
-          </button>
+          {!isWalletsMode ? (
+            <button
+              type="button"
+              className="btn-spatial-glass"
+              style={{ padding: '8px 12px', fontSize: '0.78rem', flexShrink: 0 }}
+              onClick={() => {
+                hapticTap();
+                setSalaryInput(summary?.config.monthlySalary ? String(summary.config.monthlySalary) : '');
+                setCycleDayInput(String(summary?.config.cycleStartDay || 1));
+                setEditingSalary((v) => !v);
+              }}
+            >
+              <Edit3 size={14} />
+              <span>{salarySet ? 'تعديل الراتب' : 'إدخال الراتب'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-spatial-glass"
+              style={{ padding: '8px 12px', fontSize: '0.74rem', flexShrink: 0 }}
+              onClick={() => void handleToggleThirdsOnWallets()}
+            >
+              <Coins size={14} />
+              <span>{summary?.config.applyThirdsToWallets ? 'أثلاث: مفعّل' : 'قسمة مباشرة'}</span>
+            </button>
+          )}
         </div>
 
         {/* 3 Live Daily KPIs: Available Today | Spent Today | Tomorrow Projected */}
@@ -771,8 +862,8 @@ export const BudgetPage: React.FC = () => {
         </form>
       )}
 
-      {/* 2. Rule of Thirds (1/3 Investment · 1/3 Obligations -> Investment · 1/3 Daily Spending) */}
-      {salarySet && summary && (
+      {/* 2. Rule of Thirds (Shown in Salary Mode OR when Thirds-on-Wallets is enabled) */}
+      {salarySet && summary && (!isWalletsMode || summary.config.applyThirdsToWallets) && (
         <section className="card col" style={{ gap: 14 }}>
           <div className="row-between">
             <div className="row" style={{ gap: 8 }}>

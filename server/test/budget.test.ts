@@ -55,7 +55,7 @@ describe('Smart Daily Budget API (1/3 Salary, Rollover/Deficit, Wallets & Audit)
       method: 'PUT',
       url: '/api/budget/config',
       headers: auth,
-      payload: { monthlySalary: 1800, currency: 'ر.س', cycleStartDay: 1, tz: 'Asia/Riyadh' },
+      payload: { monthlySalary: 1800, budgetMode: 'salary', currency: 'ر.س', cycleStartDay: 1, tz: 'Asia/Riyadh' },
     });
     expect(cfgRes.statusCode).toBe(200);
     const cfgBody = cfgRes.json();

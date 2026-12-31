@@ -1,10 +1,13 @@
 export type WalletKind = 'bank' | 'digital' | 'cash' | 'card' | 'investment';
 export type ExpenseNecessity = 'essential' | 'optional' | 'unnecessary';
+export type BudgetMode = 'wallets' | 'salary';
 
 export interface BudgetConfigDto {
   monthlySalary: number;
   currency: string;
   cycleStartDay: number; // 1..28
+  budgetMode?: BudgetMode;
+  applyThirdsToWallets?: boolean;
   updatedAt: string;
 }
 
@@ -287,16 +290,8 @@ export function computeSmartBudgetSummary(params: {
   }
 
   const daysRemaining = Math.max(0, daysInCycle - todayDayIndex);
-  const todayCarryIn = todayLedger.carryIn;
-  const todayBudgetAvailable = todayLedger.available;
-  const todaySpent = todayLedger.spent;
-  const todayRemaining = todayLedger.remaining;
-
-  // Tomorrow's exact projected budget: baseDailyBudget + today's remaining (positive rolls over, negative deducts!)
-  const tomorrowProjectedBudget = round2(baseDailyBudget + todayRemaining);
-
+  const daysLeftIncludingToday = Math.max(1, daysInCycle - todayDayIndex + 1);
   const totalSpentCycle = round2(cycleExpenses.reduce((s, e) => s + Math.max(0, e.amount), 0));
-  const totalRemainingCycle = round2(spendingThird - totalSpentCycle);
 
   let essentialSpent = 0;
   let optionalSpent = 0;
@@ -324,6 +319,88 @@ export function computeSmartBudgetSummary(params: {
       txCount: wTx.length,
     };
   });
+
+  // Live Card/Wallet Balance Mode:
+  // Divides the ACTUAL live balance currently in the user's card(s) across the remaining days of the cycle!
+  // Automatically recalculates whenever money is spent, transferred out, or received via incoming transfer!
+  if (config.budgetMode === 'wallets') {
+    const todaySpentLive = todayLedger.spent;
+    const liveBalanceNow = Math.max(0, totalWalletsBalance);
+    const applyThirds = Boolean(config.applyThirdsToWallets);
+
+    const effectiveRemainingPool = applyThirds
+      ? round2(liveBalanceNow / 3)
+      : liveBalanceNow;
+    const poolAtStartOfToday = round2(effectiveRemainingPool + todaySpentLive);
+    const todayAvailableLive = round2(poolAtStartOfToday / daysLeftIncludingToday);
+    const todayRemainingLive = round2(todayAvailableLive - todaySpentLive);
+    const tomorrowProjectedLive =
+      daysRemaining > 0 ? round2(effectiveRemainingPool / daysRemaining) : 0;
+
+    // Update today & future day projections in the timeline to reflect live card-balance division
+    for (const d of days) {
+      if (d.isToday) {
+        d.baseBudget = todayAvailableLive;
+        d.carryIn = 0;
+        d.available = todayAvailableLive;
+        d.remaining = todayRemainingLive;
+        d.carryOut = todayRemainingLive;
+        d.status = todayRemainingLive < 0 ? 'over' : d.spent === 0 || todayRemainingLive >= todayAvailableLive * 0.5 ? 'saved' : 'ok';
+      } else if (d.isFuture) {
+        d.baseBudget = tomorrowProjectedLive;
+        d.carryIn = 0;
+        d.available = tomorrowProjectedLive;
+        d.remaining = tomorrowProjectedLive;
+        d.carryOut = tomorrowProjectedLive;
+        d.status = 'future';
+      }
+    }
+
+    const walletInvestBase = applyThirds ? round2(liveBalanceNow / 3) : 0;
+    const walletObligThird = applyThirds ? round2(liveBalanceNow / 3) : 0;
+    const walletUnusedOblig = applyThirds ? round2(Math.max(0, walletObligThird - obligationsActualTotal)) : 0;
+    const walletObligOver = applyThirds ? round2(Math.max(0, obligationsActualTotal - walletObligThird)) : 0;
+
+    return {
+      config,
+      cycleStartIso: startIso,
+      cycleEndIso: endIso,
+      todayIso,
+      daysInCycle,
+      todayDayIndex,
+      daysRemaining,
+      investmentBaseThird: walletInvestBase,
+      obligationsThird: walletObligThird,
+      obligationsActualTotal,
+      unusedObligationsToInvestment: walletUnusedOblig,
+      obligationsOverflow: walletObligOver,
+      investmentTotal: round2(walletInvestBase + walletUnusedOblig),
+      spendingThird: effectiveRemainingPool,
+      baseDailyBudget: todayAvailableLive,
+      todayCarryIn: 0,
+      todayBudgetAvailable: todayAvailableLive,
+      todaySpent: todaySpentLive,
+      todayRemaining: todayRemainingLive,
+      tomorrowProjectedBudget: tomorrowProjectedLive,
+      totalSpentCycle,
+      totalRemainingCycle: effectiveRemainingPool,
+      essentialSpent: round2(essentialSpent),
+      optionalSpent: round2(optionalSpent),
+      unnecessarySpent: round2(unnecessarySpent),
+      totalWalletsBalance,
+      walletStats,
+      days,
+    };
+  }
+
+  const todayCarryIn = todayLedger.carryIn;
+  const todayBudgetAvailable = todayLedger.available;
+  const todaySpent = todayLedger.spent;
+  const todayRemaining = todayLedger.remaining;
+
+  // Tomorrow's exact projected budget: baseDailyBudget + today's remaining (positive rolls over, negative deducts!)
+  const tomorrowProjectedBudget = round2(baseDailyBudget + todayRemaining);
+  const totalRemainingCycle = round2(spendingThird - totalSpentCycle);
 
   return {
     config,

@@ -38,6 +38,8 @@ interface RawConfigRow {
   monthly_salary: number;
   currency: string;
   cycle_start_day: number;
+  budget_mode?: 'wallets' | 'salary';
+  apply_thirds_to_wallets?: number;
   updated_at: string;
 }
 
@@ -137,6 +139,8 @@ export function getBudgetOverviewForAccount(
     monthlySalary: Number(cfgRow?.monthly_salary || 0),
     currency: cfgRow?.currency || 'ر.س',
     cycleStartDay: Number(cfgRow?.cycle_start_day || 1),
+    budgetMode: cfgRow?.budget_mode === 'salary' ? 'salary' : 'wallets',
+    applyThirdsToWallets: Boolean(cfgRow?.apply_thirds_to_wallets),
     updatedAt: cfgRow?.updated_at || now.toISOString(),
   };
 
@@ -449,9 +453,11 @@ async function runAiUnnecessaryAnalysis(
 }
 
 const configSchema = z.object({
-  monthlySalary: z.number().min(0).max(100_000_000),
+  monthlySalary: z.number().min(0).max(100_000_000).optional(),
   currency: z.string().min(1).max(12).optional(),
   cycleStartDay: z.number().int().min(1).max(28).optional(),
+  budgetMode: z.enum(['wallets', 'salary']).optional(),
+  applyThirdsToWallets: z.boolean().optional(),
   tz: z.string().max(64).optional(),
 });
 
@@ -968,17 +974,45 @@ export function registerBudgetRoutes(
     ensureDefaultBudgetData(db, accountId, nowIso);
 
     const cur = db
-      .prepare('SELECT currency, cycle_start_day FROM budget_configs WHERE account_id = ?')
-      .get(accountId) as { currency?: string; cycle_start_day?: number } | undefined;
+      .prepare('SELECT monthly_salary, currency, cycle_start_day, budget_mode, apply_thirds_to_wallets FROM budget_configs WHERE account_id = ?')
+      .get(accountId) as
+      | {
+          monthly_salary?: number;
+          currency?: string;
+          cycle_start_day?: number;
+          budget_mode?: string;
+          apply_thirds_to_wallets?: number;
+        }
+      | undefined;
+
+    const nextSalary =
+      parsed.data.monthlySalary !== undefined
+        ? round2(parsed.data.monthlySalary)
+        : Number(cur?.monthly_salary || 0);
+    const nextMode =
+      parsed.data.budgetMode ??
+      (parsed.data.monthlySalary !== undefined && parsed.data.monthlySalary > 0 && cur?.budget_mode !== 'wallets'
+        ? 'salary'
+        : cur?.budget_mode === 'salary'
+          ? 'salary'
+          : 'wallets');
+    const nextApplyThirds =
+      parsed.data.applyThirdsToWallets !== undefined
+        ? parsed.data.applyThirdsToWallets
+          ? 1
+          : 0
+        : Number(cur?.apply_thirds_to_wallets || 0);
 
     db.prepare(
       `UPDATE budget_configs
-       SET monthly_salary = ?, currency = ?, cycle_start_day = ?, updated_at = ?
+       SET monthly_salary = ?, currency = ?, cycle_start_day = ?, budget_mode = ?, apply_thirds_to_wallets = ?, updated_at = ?
        WHERE account_id = ?`
     ).run(
-      round2(parsed.data.monthlySalary),
+      nextSalary,
       (parsed.data.currency || cur?.currency || 'ر.س').trim(),
       parsed.data.cycleStartDay ?? cur?.cycle_start_day ?? 1,
+      nextMode,
+      nextApplyThirds,
       nowIso,
       accountId
     );

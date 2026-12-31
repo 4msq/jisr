@@ -191,7 +191,12 @@ export const HomePage: React.FC = () => {
 
   const bSum = budgetData?.summary;
   const currency = bSum?.config.currency || 'ر.س';
-  const hasSalary = Boolean(bSum && bSum.config.monthlySalary > 0);
+  const hasSalary = Boolean(
+    bSum &&
+      (bSum.config.budgetMode === 'wallets'
+        ? bSum.totalWalletsBalance > 0 || bSum.todaySpent > 0
+        : bSum.config.monthlySalary > 0)
+  );
   const isOverBudgetToday = Boolean(hasSalary && bSum && bSum.todayRemaining < 0);
 
   const heroMood: Hero3DMood = isOverBudgetToday

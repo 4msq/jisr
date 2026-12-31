@@ -192,4 +192,92 @@ describe('Smart 1/3 Salary & Daily Rollover Budget Engine', () => {
     expect(audit.totalUnnecessary).toBe(28);
     expect(audit.items[0].title).toContain('ستاربكس');
   });
+
+  it('dynamically divides live card balance across remaining days and recalculates on spending or incoming transfers', () => {
+    const walletCfg: BudgetConfigDto = {
+      monthlySalary: 0,
+      currency: 'ر.س',
+      cycleStartDay: 1,
+      budgetMode: 'wallets',
+      applyThirdsToWallets: false,
+      updatedAt: '2026-04-21T00:00:00.000Z',
+    };
+    const barqWallet: BudgetWalletDto[] = [
+      {
+        id: 'barq',
+        name: 'برق (Barq)',
+        kind: 'digital',
+        balance: 500, // 500 SAR left for 10 remaining days (April 21..30) -> 50 SAR/day!
+        color: '#0ea5e9',
+        icon: 'smartphone',
+        isDefault: true,
+        createdAt: '2026-04-01T00:00:00.000Z',
+        updatedAt: '2026-04-21T00:00:00.000Z',
+      },
+    ];
+
+    // 1. Start of day: 500 / 10 days = 50/day
+    const initial = computeSmartBudgetSummary({
+      config: walletCfg,
+      wallets: barqWallet,
+      obligations: [],
+      expenses: [],
+      todayIso: '2026-04-21',
+    });
+    expect(initial.todayBudgetAvailable).toBe(50);
+    expect(initial.todayRemaining).toBe(50);
+    expect(initial.tomorrowProjectedBudget).toBe(55.56);
+
+    // 2. Spend 60 today -> balance drops to 440 -> todayRemaining = -10, tomorrow drops to 440/9 = 48.89
+    const afterOverspend = computeSmartBudgetSummary({
+      config: walletCfg,
+      wallets: [{ ...barqWallet[0], balance: 440 }],
+      obligations: [],
+      expenses: [
+        {
+          id: 'e1',
+          walletId: 'barq',
+          title: 'عشاء',
+          amount: 60,
+          category: 'مطاعم',
+          necessity: 'optional',
+          dateIso: '2026-04-21',
+          notes: '',
+          aiFlag: false,
+          aiReason: null,
+          createdAt: '2026-04-21T12:00:00.000Z',
+        },
+      ],
+      todayIso: '2026-04-21',
+    });
+    expect(afterOverspend.todayBudgetAvailable).toBe(50);
+    expect(afterOverspend.todayRemaining).toBe(-10);
+    expect(afterOverspend.tomorrowProjectedBudget).toBe(48.89);
+
+    // 3. Incoming transfer +200 -> balance jumps to 640 -> instantly recalculates today to 70, remaining +10, tomorrow 71.11!
+    const afterTransferIn = computeSmartBudgetSummary({
+      config: walletCfg,
+      wallets: [{ ...barqWallet[0], balance: 640 }],
+      obligations: [],
+      expenses: [
+        {
+          id: 'e1',
+          walletId: 'barq',
+          title: 'عشاء',
+          amount: 60,
+          category: 'مطاعم',
+          necessity: 'optional',
+          dateIso: '2026-04-21',
+          notes: '',
+          aiFlag: false,
+          aiReason: null,
+          createdAt: '2026-04-21T12:00:00.000Z',
+        },
+      ],
+      todayIso: '2026-04-21',
+    });
+    expect(afterTransferIn.todayBudgetAvailable).toBe(70);
+    expect(afterTransferIn.todayRemaining).toBe(10);
+    expect(afterTransferIn.tomorrowProjectedBudget).toBe(71.11);
+  });
 });
