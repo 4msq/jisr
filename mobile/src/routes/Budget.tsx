@@ -862,6 +862,112 @@ export const BudgetPage: React.FC = () => {
         </form>
       )}
 
+      {/* 1.5 Weekly Budget Breakdown Card (This Week Remaining + All 7 Days) */}
+      {salarySet && summary?.weekly && (
+        <section className="weekly-card-pro">
+          <div className="row-between" style={{ alignItems: 'flex-start', gap: 10 }}>
+            <div className="col" style={{ gap: 2 }}>
+              <div className="row" style={{ gap: 7 }}>
+                <CalendarDays size={18} color="#38bdf8" />
+                <h2 className="card-title" style={{ margin: 0 }}>الميزانية الأسبوعية</h2>
+              </div>
+              <span className="muted" style={{ fontSize: '0.73rem' }}>
+                من {summary.weekly.days[0]?.dayNameAr} ({summary.weekly.days[0]?.shortDate}) إلى{' '}
+                {summary.weekly.days[6]?.dayNameAr} ({summary.weekly.days[6]?.shortDate})
+              </span>
+            </div>
+
+            <div className="col" style={{ alignItems: 'flex-end', gap: 1 }}>
+              <span className="muted" style={{ fontSize: '0.7rem' }}>باقي لك هذا الأسبوع</span>
+              <span
+                className="tabular-nums"
+                style={{
+                  fontSize: '1.22rem',
+                  fontWeight: 800,
+                  color:
+                    summary.weekly.weeklyRemaining < 0
+                      ? '#fb7185'
+                      : summary.weekly.weeklyRemaining === 0
+                        ? '#fbbf24'
+                        : '#34d399',
+                }}
+              >
+                {fmtMoney(summary.weekly.weeklyRemaining, currency)}
+              </span>
+            </div>
+          </div>
+
+          {/* Weekly Progress Bar */}
+          <div className="col" style={{ gap: 5 }}>
+            <div className="row-between tabular-nums" style={{ fontSize: '0.74rem' }}>
+              <span className="muted">
+                صرفت هذا الأسبوع: <strong style={{ color: 'var(--text)' }}>{fmtMoney(summary.weekly.weeklySpent, currency)}</strong>
+              </span>
+              <span className="muted">
+                إجمالي الأسبوع: <strong style={{ color: '#7dd3fc' }}>{fmtMoney(summary.weekly.weeklyBudget, currency)}</strong>
+              </span>
+            </div>
+            <div className="gauge-track" style={{ height: 8 }}>
+              <div
+                className="gauge-fill"
+                style={{
+                  width: `${summary.weekly.progressPct}%`,
+                  background:
+                    summary.weekly.weeklyRemaining < 0
+                      ? 'linear-gradient(90deg, #f43f5e, #fb7185)'
+                      : 'linear-gradient(90deg, #0ea5e9, #34d399)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* All 7 Days of the Week */}
+          <div className="weekly-days-grid">
+            {summary.weekly.days.map((wd) => (
+              <div
+                key={wd.dateIso}
+                className={`weekly-day-cell status-${wd.status} ${wd.isToday ? 'is-today' : ''}`}
+              >
+                <span
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: wd.isToday ? 800 : 700,
+                    color: wd.isToday ? '#38bdf8' : 'var(--text)',
+                  }}
+                >
+                  {wd.isToday ? 'اليوم' : wd.dayNameAr}
+                </span>
+                <span className="muted tabular-nums" style={{ fontSize: '0.64rem' }}>
+                  {wd.shortDate}
+                </span>
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontSize: '0.88rem',
+                    fontWeight: 800,
+                    color:
+                      wd.remaining < 0
+                        ? '#fb7185'
+                        : wd.isFuture
+                          ? '#7dd3fc'
+                          : '#34d399',
+                  }}
+                >
+                  {Math.round(wd.isFuture ? wd.allocated : wd.remaining)}
+                </span>
+                <span className="muted tabular-nums" style={{ fontSize: '0.62rem' }}>
+                  {wd.spent > 0
+                    ? `صرف ${Math.round(wd.spent)}`
+                    : wd.isFuture
+                      ? 'مخصّص'
+                      : 'متبقي'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* 2. Rule of Thirds (Shown in Salary Mode OR when Thirds-on-Wallets is enabled) */}
       {salarySet && summary && (!isWalletsMode || summary.config.applyThirdsToWallets) && (
         <section className="card col" style={{ gap: 14 }}>

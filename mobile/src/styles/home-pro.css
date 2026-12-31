@@ -688,6 +688,69 @@ html[data-theme='light'] .necessity-pill.active-unnecessary { color: #9f1239; }
   gap: 12px;
 }
 
+/* Weekly Budget 7-Day Card Grid */
+.weekly-card-pro {
+  border-radius: 24px;
+  padding: 16px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background:
+    radial-gradient(95% 85% at 100% 0%, rgba(56, 189, 248, 0.14), transparent 58%),
+    var(--glass-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.weekly-days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.weekly-day-cell {
+  border-radius: 14px;
+  padding: 8px 4px;
+  background: var(--surface-alt);
+  border: 1px solid var(--glass-border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.weekly-day-cell.is-today {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+}
+
+.weekly-day-cell.status-over {
+  border-color: rgba(251, 113, 133, 0.55);
+  background: rgba(244, 63, 94, 0.13);
+}
+
+.weekly-day-cell.status-saved {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+@media (max-width: 460px) {
+  .weekly-days-grid {
+    display: flex;
+    overflow-x: auto;
+    gap: 7px;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .weekly-days-grid::-webkit-scrollbar {
+    display: none;
+  }
+  .weekly-day-cell {
+    flex: 0 0 74px;
+    padding: 9px 6px;
+  }
+}
+
 @media (max-width: 420px) {
   .thirds-grid {
     grid-template-columns: 1fr;

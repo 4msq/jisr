@@ -477,6 +477,17 @@ export const HomePage: React.FC = () => {
                   </span>
                 </div>
                 <div className="row-between" style={{ fontSize: '0.7rem', paddingTop: 4, borderTop: '1px solid var(--glass-border-subtle)' }}>
+                  <span className="muted">باقي الأسبوع</span>
+                  <strong
+                    className="tabular-nums"
+                    style={{
+                      color: (bSum.weekly?.weeklyRemaining ?? 0) < 0 ? '#fb7185' : '#34d399',
+                    }}
+                  >
+                    {formatMoneyShort(bSum.weekly?.weeklyRemaining ?? 0, currency)}
+                  </strong>
+                </div>
+                <div className="row-between" style={{ fontSize: '0.7rem', paddingTop: 2 }}>
                   <span className="muted">المحافظ</span>
                   <strong className="tabular-nums">{formatMoneyShort(bSum.totalWalletsBalance, currency)}</strong>
                 </div>

@@ -95,6 +95,29 @@ export interface UnnecessarySpendAnalysisDto {
   analyzedAt: string;
 }
 
+export interface BudgetWeekDayItem {
+  dateIso: string;
+  dayNameAr: string;
+  shortDate: string; // DD/MM
+  allocated: number;
+  spent: number;
+  remaining: number;
+  isToday: boolean;
+  isPast: boolean;
+  isFuture: boolean;
+  status: 'saved' | 'ok' | 'over' | 'future';
+}
+
+export interface BudgetWeeklySummaryDto {
+  weekStartIso: string;
+  weekEndIso: string;
+  weeklyBudget: number;
+  weeklySpent: number;
+  weeklyRemaining: number;
+  progressPct: number;
+  days: BudgetWeekDayItem[];
+}
+
 export interface BudgetSummaryDto {
   config: BudgetConfigDto;
   cycleStartIso: string;
@@ -130,6 +153,8 @@ export interface BudgetSummaryDto {
   walletStats: WalletSpendStat[];
   // Daily Ledger
   days: BudgetDayLedger[];
+  // Weekly Budget Breakdown (Sunday .. Saturday)
+  weekly: BudgetWeeklySummaryDto;
 }
 
 export function round2(n: number): number {
@@ -152,6 +177,126 @@ function addDaysUtc(iso: string, delta: number): string {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
   return formatUtcIso(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+const ARABIC_WEEKDAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'] as const;
+
+function buildWeeklySummary(params: {
+  todayIso: string;
+  mode: BudgetMode;
+  baseDailyBudget: number;
+  todayBudgetAvailable: number;
+  todayRemaining: number;
+  tomorrowProjectedBudget: number;
+  effectiveRemainingPool: number;
+  cycleDays: BudgetDayLedger[];
+  allExpenses: BudgetExpenseDto[];
+}): BudgetWeeklySummaryDto {
+  const {
+    todayIso,
+    mode,
+    baseDailyBudget,
+    todayBudgetAvailable,
+    todayRemaining,
+    tomorrowProjectedBudget,
+    effectiveRemainingPool,
+    cycleDays,
+    allExpenses,
+  } = params;
+
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const todayUtc = new Date(Date.UTC(y, m - 1, d));
+  const dow = todayUtc.getUTCDay(); // 0 = Sunday .. 6 = Saturday
+  const weekStartIso = addDaysUtc(todayIso, -dow);
+  const weekEndIso = addDaysUtc(weekStartIso, 6);
+
+  const cycleByDate = new Map(cycleDays.map((row) => [row.dateIso, row]));
+  const spentByDate = new Map<string, number>();
+  for (const e of allExpenses) {
+    if (e.dateIso >= weekStartIso && e.dateIso <= weekEndIso) {
+      spentByDate.set(e.dateIso, round2((spentByDate.get(e.dateIso) || 0) + Math.max(0, e.amount)));
+    }
+  }
+
+  const weekDays: BudgetWeekDayItem[] = [];
+  let weeklySpent = 0;
+  let futureDaysCount = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const dateIso = addDaysUtc(weekStartIso, i);
+    const [, mm, dd] = dateIso.split('-');
+    const isToday = dateIso === todayIso;
+    const isPast = dateIso < todayIso;
+    const isFuture = dateIso > todayIso;
+    if (isFuture) futureDaysCount++;
+
+    const cycleRow = cycleByDate.get(dateIso);
+    const spent = spentByDate.get(dateIso) || 0;
+    weeklySpent = round2(weeklySpent + spent);
+
+    let allocated: number;
+    let remaining: number;
+    let status: BudgetWeekDayItem['status'];
+
+    if (isToday) {
+      allocated = todayBudgetAvailable;
+      remaining = todayRemaining;
+      status = remaining < 0 ? 'over' : spent === 0 || remaining >= allocated * 0.5 ? 'saved' : 'ok';
+    } else if (isFuture) {
+      allocated = mode === 'wallets' ? tomorrowProjectedBudget : baseDailyBudget;
+      remaining = round2(allocated - spent);
+      status = 'future';
+    } else if (cycleRow) {
+      allocated = cycleRow.available;
+      remaining = cycleRow.remaining;
+      status = cycleRow.status;
+    } else {
+      allocated = baseDailyBudget;
+      remaining = round2(allocated - spent);
+      status = remaining < 0 ? 'over' : spent === 0 ? 'saved' : 'ok';
+    }
+
+    weekDays.push({
+      dateIso,
+      dayNameAr: ARABIC_WEEKDAYS[i],
+      shortDate: `${Number(dd)}/${Number(mm)}`,
+      allocated: round2(allocated),
+      spent: round2(spent),
+      remaining: round2(remaining),
+      isToday,
+      isPast,
+      isFuture,
+      status,
+    });
+  }
+
+  let weeklyRemaining: number;
+  let weeklyBudget: number;
+  if (mode === 'wallets') {
+    const projectedRestOfWeek = round2(todayRemaining + futureDaysCount * tomorrowProjectedBudget);
+    // Remaining for this week cannot exceed total remaining card balance when positive
+    weeklyRemaining =
+      projectedRestOfWeek > 0
+        ? round2(Math.min(Math.max(0, effectiveRemainingPool), projectedRestOfWeek))
+        : projectedRestOfWeek;
+    weeklyBudget = round2(Math.max(0, weeklySpent + Math.max(0, weeklyRemaining)));
+  } else {
+    weeklyBudget = round2(baseDailyBudget * 7);
+    weeklyRemaining = round2(weeklyBudget - weeklySpent);
+  }
+
+  const progressPct =
+    weeklyBudget > 0 ? Math.min(100, Math.max(0, Math.round((weeklySpent / weeklyBudget) * 100))) : 0;
+
+  return {
+    weekStartIso,
+    weekEndIso,
+    weeklyBudget,
+    weeklySpent,
+    weeklyRemaining,
+    progressPct,
+    days: weekDays,
+  };
 }
 
 /**
@@ -361,6 +506,18 @@ export function computeSmartBudgetSummary(params: {
     const walletUnusedOblig = applyThirds ? round2(Math.max(0, walletObligThird - obligationsActualTotal)) : 0;
     const walletObligOver = applyThirds ? round2(Math.max(0, obligationsActualTotal - walletObligThird)) : 0;
 
+    const weekly = buildWeeklySummary({
+      todayIso,
+      mode: 'wallets',
+      baseDailyBudget: todayAvailableLive,
+      todayBudgetAvailable: todayAvailableLive,
+      todayRemaining: todayRemainingLive,
+      tomorrowProjectedBudget: tomorrowProjectedLive,
+      effectiveRemainingPool,
+      cycleDays: days,
+      allExpenses: expenses,
+    });
+
     return {
       config,
       cycleStartIso: startIso,
@@ -390,6 +547,7 @@ export function computeSmartBudgetSummary(params: {
       totalWalletsBalance,
       walletStats,
       days,
+      weekly,
     };
   }
 
@@ -401,6 +559,18 @@ export function computeSmartBudgetSummary(params: {
   // Tomorrow's exact projected budget: baseDailyBudget + today's remaining (positive rolls over, negative deducts!)
   const tomorrowProjectedBudget = round2(baseDailyBudget + todayRemaining);
   const totalRemainingCycle = round2(spendingThird - totalSpentCycle);
+
+  const weekly = buildWeeklySummary({
+    todayIso,
+    mode: 'salary',
+    baseDailyBudget,
+    todayBudgetAvailable,
+    todayRemaining,
+    tomorrowProjectedBudget,
+    effectiveRemainingPool: totalRemainingCycle,
+    cycleDays: days,
+    allExpenses: expenses,
+  });
 
   return {
     config,
@@ -431,6 +601,7 @@ export function computeSmartBudgetSummary(params: {
     totalWalletsBalance,
     walletStats,
     days,
+    weekly,
   };
 }
 
